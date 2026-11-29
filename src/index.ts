@@ -64,6 +64,7 @@ const lookupLeaf = (
   offset = indexesOffset + count * 2
   const chainsCount = dataView.getUint16(offset, true)
   offset += 2
+  const rightX = width - x
   let on = 0
   for (let chain = 0; chain < chainsCount; chain++) {
     const chainHeader = dataView.getUint32(offset, true)
@@ -74,12 +75,12 @@ const lookupLeaf = (
     const shortShift = 31 - order
     const segmentsCount = (chainHeader >>> 16) & 0xfff
     const startPoint = dataView.getUint32(offset + 4, true)
-    let xPrevious = startPoint & 0xffff
-    let yPrevious = startPoint >>> 16
+    let xPrevious = (startPoint & 0xffff) - x
+    let yPrevious = (startPoint >>> 16) - y
     let bitOffset = (offset + 8) << 3
     let dx = 0
     let dy = 0
-    let odd = xPrevious === width && yPrevious > 0 && yPrevious <= y
+    let odd = xPrevious === rightX && yPrevious > -y && yPrevious <= 0
     let isOn = false
     for (let i = 0; i < segmentsCount; i++) {
       let encodedX = 0
@@ -103,24 +104,19 @@ const lookupLeaf = (
       dy += (encodedY >>> 1) ^ -(encodedY & 1)
       const xCurrent = xPrevious + dx
       const yCurrent = yPrevious + dy
-      if (!isOn && (yPrevious < y ? yCurrent >= y : yPrevious > y ? yCurrent <= y : true)) {
-        const dpx = x - xPrevious
-        const dpy = y - yPrevious
-        const crossProduct = dx * dpy - dy * dpx
-        if (
-          crossProduct === 0 &&
-          ((x >= xPrevious && x <= xCurrent) || (x >= xCurrent && x <= xPrevious)) &&
-          ((y >= yPrevious && y <= yCurrent) || (y >= yCurrent && y <= yPrevious))
-        )
-          isOn = true
-        else if (yCurrent > y !== yPrevious > y) {
-          if (yCurrent > yPrevious === crossProduct > 0) odd = !odd
+      if (yPrevious < 0 ? yCurrent >= 0 : yPrevious > 0 ? yCurrent <= 0 : true) {
+        if (xPrevious > 0 && xCurrent > 0) {
+          if (yCurrent > 0 !== yPrevious > 0) odd = !odd
+        } else if (xPrevious >= 0 || xCurrent >= 0) {
+          const crossProduct = dy * xPrevious - dx * yPrevious
+          if (crossProduct === 0) isOn = true
+          else if (yCurrent > 0 !== yPrevious > 0 && dy > 0 === crossProduct > 0) odd = !odd
         }
       }
       xPrevious = xCurrent
       yPrevious = yCurrent
     }
-    if (xPrevious === width && yPrevious > 0 && yPrevious <= y) odd = !odd
+    if (xPrevious === rightX && yPrevious > -y && yPrevious <= 0) odd = !odd
     if (isOn) on |= onMask
     else if (odd) inside ^= insideMask
     offset = (bitOffset + 7) >>> 3
