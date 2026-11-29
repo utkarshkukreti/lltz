@@ -177,32 +177,26 @@ export const make = (
     ? arrayBufferOrUint8Array
     : new Uint8Array(arrayBufferOrUint8Array)
   const dataView = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  let offset = 0
-  for (let i = 0; i < HEADER.length; i++) {
-    if (dataView.getUint8(offset + i) !== HEADER.charCodeAt(i)) {
-      throw new Error(`invalid file format: missing header ${JSON.stringify(HEADER)}`)
-    }
-  }
-  offset += HEADER.length
-  const timezonesLength = dataView.getUint16(offset, true)
-  offset += 2
-  const names = new TextDecoder()
-    .decode(bytes.subarray(offset, offset + timezonesLength))
+  const decoder = new TextDecoder()
+  if (decoder.decode(bytes.subarray(0, HEADER.length)) !== HEADER)
+    throw new Error(`invalid file format: missing header ${JSON.stringify(HEADER)}`)
+  const timezonesLength = dataView.getUint16(HEADER.length, true)
+  const namesOffset = HEADER.length + 2
+  const names = decoder
+    .decode(bytes.subarray(namesOffset, namesOffset + timezonesLength))
     .split('\0')
-  offset += timezonesLength
+  const mappingsOffset = namesOffset + timezonesLength
   const variantIndex = VARIANTS.indexOf(variant)
   if (variantIndex === -1)
     throw new Error(
       `invalid variant: ${typeof variant === 'string' ? JSON.stringify(variant) : typeof variant}`,
     )
-  const mappingOffset = offset + variantIndex * names.length * 2
+  const mappingOffset = mappingsOffset + variantIndex * names.length * 2
   const timezones = names.map(
     (_, index) => names[dataView.getUint16(mappingOffset + index * 2, true)]!,
   )
-  offset += VARIANTS.length * names.length * 2
-  const offsetsOffset = offset
-  offset += 180 * 360 * 4
-  const baseOffset = offset
+  const offsetsOffset = mappingsOffset + VARIANTS.length * names.length * 2
+  const baseOffset = offsetsOffset + 180 * 360 * 4
   const timezoneBits = Math.max(1, 32 - Math.clz32(names.length - 1))
   const lookupSlow = (latitude: number, longitude: number, value: number): string[] => {
     let tag = value >>> 30
