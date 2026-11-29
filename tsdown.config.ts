@@ -1,6 +1,3 @@
 import { defineConfig } from 'tsdown'
 
-export default defineConfig({
-  entry: ['src/index.ts', 'src/server.ts'],
-  fixedExtension: false,
-})
+export default defineConfig({ entry: ['src/index.ts', 'src/server.ts'], fixedExtension: false })

@@ -34,11 +34,7 @@ for (const variant of variants) {
   assert(GeoTz !== null)
 
   test(`geo-tz: ${variant} (0.125° grid)`, () => {
-    const expectedMismatches = {
-      all: 209,
-      '1970': 208,
-      now: 207,
-    }[variant]
+    const expectedMismatches = { all: 209, '1970': 208, now: 207 }[variant]
     let mismatches = 0
     for (let latitude = -90; latitude <= 90; latitude += 1 / 8) {
       for (let longitude = -180; longitude <= 180; longitude += 1 / 8) {
@@ -57,11 +53,7 @@ for (const variant of variants) {
   })
 
   test(`geo-tz: ${variant} (random)`, () => {
-    const expectedMismatches = {
-      all: 1,
-      '1970': 1,
-      now: 1,
-    }[variant]
+    const expectedMismatches = { all: 1, '1970': 1, now: 1 }[variant]
     const random = splitmix32(0)
     let mismatches = 0
     for (let i = 0; i < (180 * 8 + 1) * (360 * 8 + 1); i++) {

@@ -1,7 +1,6 @@
 {
   "name": "lltz",
   "version": "2.1.0",
-  "author": "Utkarsh Kukreti <utkarshkukreti@gmail.com>",
   "description": "A high-performance, memory-efficient offline timezone lookup library for TypeScript using a custom binary format and quadtree spatial indexing.",
   "keywords": [
     "geo",
@@ -11,16 +10,20 @@
     "timezone"
   ],
   "homepage": "https://github.com/utkarshkukreti/lltz",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/utkarshkukreti/lltz.git"
-  },
   "bugs": {
     "url": "https://github.com/utkarshkukreti/lltz/issues"
   },
   "license": "MIT",
+  "author": "Utkarsh Kukreti <utkarshkukreti@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/utkarshkukreti/lltz.git"
+  },
+  "files": [
+    "data/timezones.lltz",
+    "dist"
+  ],
   "type": "module",
-  "packageManager": "pnpm@12.17.0",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -29,26 +32,22 @@
     "./server": "./dist/server.js",
     "./data/*": "./data/*"
   },
-  "files": [
-    "data/timezones.lltz",
-    "dist"
-  ],
   "scripts": {
-    "build": "tsc && tsdown",
-    "prepublishOnly": "make && pnpm build",
-    "lint": "prettier --check .",
-    "format": "prettier --write .",
-    "test": "node --max-old-space-size=8192 tests/index.ts",
     "bench": "node benches/index.ts",
-    "bench:memory": "node benches/memory.ts lltz:all && node benches/memory.ts geo-tz:all"
+    "bench:memory": "node benches/memory.ts lltz:all && node benches/memory.ts geo-tz:all",
+    "build": "tsc && tsdown",
+    "format": "oxfmt",
+    "lint": "oxfmt --check",
+    "prepublishOnly": "make && pnpm build",
+    "test": "node --max-old-space-size=8192 tests/index.ts"
   },
   "devDependencies": {
-    "@ianvs/prettier-plugin-sort-imports": "4.7.1",
     "@types/node": "24.19.2",
     "geo-tz": "8.1.11",
-    "prettier": "3.9.10",
+    "oxfmt": "0.80.0",
     "tinybench": "6.2.3",
     "tsdown": "0.23.4",
     "typescript": "7.0.2"
-  }
+  },
+  "packageManager": "pnpm@12.17.0"
 }
