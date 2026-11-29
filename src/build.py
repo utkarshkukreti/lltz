@@ -15,21 +15,29 @@ SCALE = 1_000_000
 type Node = int | bytes | list[Node]
 
 
-def encode_subexponential(values: list[int], order: int) -> bytes:
-    bits = 0
-    bit_count = 0
-    for value in values:
+class BitWriter:
+    def __init__(self) -> None:
+        self.bits = 0
+        self.bit_count = 0
+
+    def write(self, value: int, width: int) -> None:
+        self.bits = (self.bits << width) | value
+        self.bit_count += width
+
+    def write_subexponential(self, value: int, order: int) -> None:
         if value < (1 << order):
-            width, code = order + 1, value
+            self.write(value, order + 1)
         else:
             bit_length = value.bit_length() - 1
             quotient = bit_length - order + 1
-            width = quotient + 1 + bit_length
-            code = (((1 << quotient) - 1) << (bit_length + 1)) | (value ^ (1 << bit_length))
-        bits = (bits << width) | code
-        bit_count += width
-    padding = -bit_count & 7
-    return (bits << padding).to_bytes((bit_count + padding) // 8)
+            self.write(
+                (((1 << quotient) - 1) << (bit_length + 1)) | (value ^ (1 << bit_length)),
+                quotient + 1 + bit_length,
+            )
+
+    def to_bytes(self) -> bytes:
+        padding = -self.bit_count & 7
+        return (self.bits << padding).to_bytes((self.bit_count + padding) // 8)
 
 
 def to_polygons(
@@ -151,7 +159,10 @@ def process_longitude(
                 )
                 header = (order << 12) | (len(points) - 1)
                 buffer.extend(struct.pack("<BBHHH", inside_mask, on_mask, header, *points[0]))
-                buffer.extend(encode_subexponential(encoded, order))
+                bit_writer = BitWriter()
+                for value in encoded:
+                    bit_writer.write_subexponential(value, order)
+                buffer.extend(bit_writer.to_bytes())
             return bytes(buffer)
         else:
             x_mid = (x_min + x_max) // 2
@@ -217,13 +228,14 @@ def main(lltz_path: Path, geojson_paths: list[Path], *, quadtree_max_depth: int 
         key=lambda x: x["properties"]["tzid"],
     )
     timezones = [f["properties"]["tzid"] for f in features]
+    timezone_bits = max(1, (len(timezones) - 1).bit_length())
     geometries = [shapely.geometry.shape(feature["geometry"]) for feature in features]
     nodes = bytearray()
     nodes_offsets: dict[bytes, int] = {}
 
     def store(buffer: bytes) -> int:
         if buffer not in nodes_offsets:
-            assert len(nodes) < 1 << 30
+            assert len(nodes) < 1 << 24
             nodes_offsets[buffer] = len(nodes)
             nodes.extend(buffer)
         return nodes_offsets[buffer]
@@ -233,7 +245,16 @@ def main(lltz_path: Path, geojson_paths: list[Path], *, quadtree_max_depth: int 
             case bytes():
                 return (2 << 30) | store(node)
             case list():
-                return (3 << 30) | store(struct.pack("<4I", *map(resolve, node)))
+                children = [resolve(child) for child in node]
+                bit_writer = BitWriter()
+                bit_writer.write(
+                    sum((child >> 30) << (index * 2) for index, child in enumerate(children)), 8
+                )
+                for child in children:
+                    tag = child >> 30
+                    if tag != 0:
+                        bit_writer.write(child & ((1 << 30) - 1), timezone_bits if tag == 1 else 24)
+                return (3 << 30) | store(bit_writer.to_bytes())
             case _:
                 return node
 
@@ -257,7 +278,7 @@ def main(lltz_path: Path, geojson_paths: list[Path], *, quadtree_max_depth: int 
             box = shapely.box(
                 longitude * SCALE - 1, 0 * SCALE - 1, (longitude + 1) * SCALE + 1, 180 * SCALE + 1
             )
-            indexes = sorted(str_tree.query(box, predicate="intersects"))
+            indexes = sorted(map(int, str_tree.query(box, predicate="intersects")))
             cells.append(
                 process_executor.submit(
                     process_longitude,

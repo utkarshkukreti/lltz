@@ -39,6 +39,9 @@ const ETC_GMT = Array.from({ length: 25 }, (_, index) =>
   index === 12 ? 'Etc/GMT' : index > 12 ? `Etc/GMT-${index - 12}` : `Etc/GMT+${12 - index}`,
 )
 
+const getWord = (dataView: DataView, bitOffset: number) =>
+  dataView.getUint32(bitOffset >>> 3, false) << (bitOffset & 7)
+
 /**
  * Finds the timezones of the point (x, y) in a quadtree leaf by decoding its chains of
  * subexponential-coded coordinate deltas and casting a ray from the point in the +x direction.
@@ -188,12 +191,16 @@ export const make = (
   const offsetsOffset = offset
   offset += 180 * 360 * 4
   const baseOffset = offset
+  const timezoneBits = Math.max(1, 32 - Math.clz32(names.length - 1))
   const lookup = (latitude: number, longitude: number): string[] => {
     if (!(latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180))
       throw new Error(`invalid latitude or longitude: ${latitude}, ${longitude}`)
     const latitudeIndex = Math.min((latitude + 90) | 0, 179)
     const longitudeIndex = Math.min((longitude + 180) | 0, 359)
-    let value = dataView.getUint32(offsetsOffset + (latitudeIndex * 360 + longitudeIndex) * 4, true)
+    const value = dataView.getUint32(
+      offsetsOffset + (latitudeIndex * 360 + longitudeIndex) * 4,
+      true,
+    )
     let tag = value >>> 30
     if (tag === 1) {
       return [timezones[value & ((1 << 30) - 1)]!]
@@ -201,7 +208,6 @@ export const make = (
     if (tag !== 0) {
       const latitudeInteger = ((latitude + 90) * SCALE + 0.5) | 0
       const longitudeInteger = ((longitude + 180) * SCALE + 0.5) | 0
-      let offset = 0
       let xMin = longitudeIndex * SCALE
       let yMin = latitudeIndex * SCALE
       let xMax = xMin + SCALE
@@ -213,24 +219,32 @@ export const make = (
           latitudeOverflows ? latitudeInteger / SCALE - 90 : latitude,
           longitudeOverflows ? longitudeInteger / SCALE - 180 : longitude,
         )
+      let nodeOffset = baseOffset + (value & ((1 << 30) - 1))
       while (tag === 3) {
-        offset = baseOffset + (value & ((1 << 30) - 1))
         const xMid = (xMin + xMax) >> 1
         const yMid = (yMin + yMax) >> 1
         const quadtreeIndex =
           ((latitudeInteger >= yMid ? 1 : 0) << 1) | (longitudeInteger >= xMid ? 1 : 0)
-        value = dataView.getUint32(offset + quadtreeIndex * 4, true)
-        tag = value >>> 30
+        const tags = bytes[nodeOffset]!
+        tag = (tags >>> (quadtreeIndex << 1)) & 3
+        if (tag !== 0) {
+          let bitOffset = (nodeOffset + 1) << 3
+          for (let i = 0; i < quadtreeIndex; i++) {
+            const childTag = (tags >>> (i << 1)) & 3
+            if (childTag !== 0) bitOffset += childTag === 1 ? timezoneBits : 24
+          }
+          const word = getWord(dataView, bitOffset)
+          if (tag === 1) return [timezones[word >>> (32 - timezoneBits)]!]
+          nodeOffset = baseOffset + (word >>> 8)
+        }
         latitudeInteger >= yMid ? (yMin = yMid) : (yMax = yMid)
         longitudeInteger >= xMid ? (xMin = xMid) : (xMax = xMid)
       }
-      if (tag === 1) {
-        return [timezones[value & ((1 << 30) - 1)]!]
-      } else if (tag === 2) {
+      if (tag === 2) {
         const result = lookupLeaf(
           dataView,
           timezones,
-          baseOffset + (value & ((1 << 30) - 1)),
+          nodeOffset,
           longitudeInteger - xMin,
           latitudeInteger - yMin,
           xMax - xMin,
