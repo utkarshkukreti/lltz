@@ -252,15 +252,11 @@ export const make = (
         if (result !== null) return result
       }
     }
-    if (latitude === 90) {
-      return DEFAULT_LATITUDE_90.slice()
-    } else if (longitude === -180 || longitude === 180) {
-      return DEFAULT_LONGITUDE_ABS_180.slice()
-    } else {
-      const min = Math.ceil(longitude / 15 - 0.5)
-      const max = Math.floor(longitude / 15 + 0.5)
-      return min === max ? [ETC_GMT[min + 12]!] : ETC_GMT.slice(min + 12, max + 13)
-    }
+    if (latitude === 90) return DEFAULT_LATITUDE_90.slice()
+    if (longitude === -180 || longitude === 180) return DEFAULT_LONGITUDE_ABS_180.slice()
+    const min = Math.ceil(longitude / 15 - 0.5)
+    const max = Math.floor(longitude / 15 + 0.5)
+    return min === max ? [ETC_GMT[min + 12]!] : ETC_GMT.slice(min + 12, max + 13)
   }
   const lookup = (latitude: number, longitude: number): string[] => {
     if (!(latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180))
