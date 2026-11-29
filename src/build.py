@@ -6,7 +6,6 @@ import struct
 from pathlib import Path
 
 import shapely
-import shapely.affinity
 import tqdm
 import typer
 
@@ -45,8 +44,7 @@ def process_longitude(
     quadtree_max_depth: int,
     timezone_bits: int,
 ) -> list[Node]:
-    for geometry in geometries:
-        shapely.prepare(geometry)
+    shapely.prepare(geometries)
     str_tree = shapely.STRtree(geometries)
 
     def make_leaf(match_indexes: list[int], x_min: int, y_min: int, width: int) -> bytes | None:
@@ -237,12 +235,9 @@ def main(lltz_path: Path, geojson_paths: list[Path], *, quadtree_max_depth: int 
             thread_executor.submit(map_timezones, timezones, geometries, path)
             for path in geojson_paths[1:]
         ]
-        geometries = [
-            shapely.affinity.affine_transform(
-                geometry, [SCALE, 0, 0, SCALE, 180 * SCALE, 90 * SCALE]
-            )
-            for geometry in geometries
-        ]
+        geometries = list(
+            shapely.transform(geometries, lambda points: points * SCALE + [180 * SCALE, 90 * SCALE])
+        )
         str_tree = shapely.STRtree(geometries)
         cells = []
         for longitude in range(360):
