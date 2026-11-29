@@ -208,20 +208,11 @@ export const make = (
   offset += 180 * 360 * 4
   const baseOffset = offset
   const timezoneBits = Math.max(1, 32 - Math.clz32(names.length - 1))
-  const lookup = (latitude: number, longitude: number): string[] => {
-    if (!(latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180))
-      throw new Error(`invalid latitude or longitude: ${latitude}, ${longitude}`)
-    const latitudeIndex = Math.min((latitude + 90) | 0, 179)
-    const longitudeIndex = Math.min((longitude + 180) | 0, 359)
-    const value = dataView.getUint32(
-      offsetsOffset + (latitudeIndex * 360 + longitudeIndex) * 4,
-      true,
-    )
+  const lookupSlow = (latitude: number, longitude: number, value: number): string[] => {
     let tag = value >>> 30
-    if (tag === 1) {
-      return [timezones[value & ((1 << 30) - 1)]!]
-    }
     if (tag !== 0) {
+      const latitudeIndex = Math.min((latitude + 90) | 0, 179)
+      const longitudeIndex = Math.min((longitude + 180) | 0, 359)
       const latitudeInteger = ((latitude + 90) * SCALE + 0.5) | 0
       const longitudeInteger = ((longitude + 180) * SCALE + 0.5) | 0
       let xMin = longitudeIndex * SCALE
@@ -276,8 +267,18 @@ export const make = (
     } else {
       const min = Math.ceil(longitude / 15 - 0.5)
       const max = Math.floor(longitude / 15 + 0.5)
-      return ETC_GMT.slice(min + 12, max + 13)
+      return min === max ? [ETC_GMT[min + 12]!] : ETC_GMT.slice(min + 12, max + 13)
     }
+  }
+  const lookup = (latitude: number, longitude: number): string[] => {
+    if (!(latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180))
+      throw new Error(`invalid latitude or longitude: ${latitude}, ${longitude}`)
+    const cellIndex =
+      Math.min((latitude + 90) | 0, 179) * 360 + Math.min((longitude + 180) | 0, 359)
+    const value = dataView.getUint32(offsetsOffset + cellIndex * 4, true)
+    return value >>> 30 === 1
+      ? [timezones[value & ((1 << 30) - 1)]!]
+      : lookupSlow(latitude, longitude, value)
   }
   return lookup
 }
