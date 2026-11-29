@@ -196,9 +196,9 @@ def main(lltz_path: Path, geojson_paths: list[Path], *, quadtree_max_depth: int 
         raise typer.BadParameter("expected 3 geojson files: all, 1970 and now")
     features = sorted(
         json.loads(geojson_paths[0].read_text())["features"],
-        key=lambda x: x["properties"]["tzid"],
+        key=lambda feature: feature["properties"]["tzid"],
     )
-    timezones = [f["properties"]["tzid"] for f in features]
+    timezones = [feature["properties"]["tzid"] for feature in features]
     timezone_bits = max(1, (len(timezones) - 1).bit_length())
     geometries = [shapely.geometry.shape(feature["geometry"]) for feature in features]
     nodes = bytearray()
