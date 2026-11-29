@@ -49,14 +49,9 @@ def process_longitude(
         shapely.prepare(geometry)
     str_tree = shapely.STRtree(geometries)
 
-    def make_leaf(
-        match_indexes: list[int],
-        box: shapely.geometry.Polygon,
-        x_min: int,
-        y_min: int,
-        width: int,
-    ) -> bytes | None:
+    def make_leaf(match_indexes: list[int], x_min: int, y_min: int, width: int) -> bytes | None:
         assert len(match_indexes) <= 8
+        box = shapely.box(x_min, y_min, x_min + width, y_min + width)
         rings = [
             (zone, [(x - x_min, y - y_min) for x, y in ring])
             for zone, index in enumerate(match_indexes)
@@ -149,9 +144,7 @@ def process_longitude(
         elif len(match_indexes) == 1 and geometries[match_indexes[0]].contains(box):
             return (1 << 30) | indexes[match_indexes[0]], 0, 0.0
         area = 0.25**depth
-        leaf = (
-            make_leaf(match_indexes, box, x_min, y_min, width) if len(match_indexes) <= 8 else None
-        )
+        leaf = make_leaf(match_indexes, x_min, y_min, width) if len(match_indexes) <= 8 else None
         if depth >= quadtree_max_depth:
             assert leaf is not None
             return leaf, len(leaf), area * len(leaf)
