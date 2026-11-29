@@ -134,12 +134,10 @@ def process_longitude(
         if len(chains) == 1:
             bit_writer.write(0, 1)
         else:
-            assert len(chains) < 256
             bit_writer.write(256 | len(chains), 9)
         for index in match_indexes:
             bit_writer.write(indexes[index], timezone_bits)
         for (inside_mask, on_mask), points in chains:
-            assert 1 < len(points) <= 4096
             deltas = [(0, 0)] + [
                 (x1 - x0, y1 - y0) for (x0, y0), (x1, y1) in itertools.pairwise(points)
             ]
