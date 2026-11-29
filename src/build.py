@@ -30,28 +30,12 @@ def subexponential(value: int, order: int) -> str:
     return "1" * (value.bit_length() - order) + "0" + f"{value:b}"[1:]
 
 
-def to_polygons(
-    geometry: shapely.geometry.base.BaseGeometry,
-) -> list[list[list[tuple[int, int]]]]:
-    match geometry:
-        case (
-            shapely.geometry.GeometryCollection()
-            | shapely.geometry.MultiLineString()
-            | shapely.geometry.MultiPoint()
-            | shapely.geometry.MultiPolygon()
-        ):
-            return [polygon for geometry2 in geometry.geoms for polygon in to_polygons(geometry2)]
-        case shapely.geometry.Polygon():
-            return [
-                [
-                    [(round(x), round(y)) for x, y in ring.coords][:-1]
-                    for ring in [geometry.exterior, *geometry.interiors]
-                ]
-            ]
-        case shapely.geometry.LineString() | shapely.geometry.Point():
-            return [[[(round(x), round(y)) for x, y in geometry.coords]]]
-        case _:
-            raise TypeError(f"unknown geometry type: {type(geometry)}")
+def to_rings(geometry: shapely.geometry.base.BaseGeometry) -> list[list[tuple[int, int]]]:
+    if hasattr(geometry, "geoms"):
+        return [ring for part in geometry.geoms for ring in to_rings(part)]
+    if isinstance(geometry, shapely.geometry.Polygon):
+        return [to_rings(ring)[0][:-1] for ring in [geometry.exterior, *geometry.interiors]]
+    return [[(round(x), round(y)) for x, y in geometry.coords]]
 
 
 def process_longitude(
@@ -76,8 +60,7 @@ def process_longitude(
         rings = [
             (zone, [(x - x_min, y - y_min) for x, y in ring])
             for zone, index in enumerate(match_indexes)
-            for polygon in to_polygons(geometries[index].intersection(box))
-            for ring in polygon
+            for ring in to_rings(geometries[index].intersection(box))
         ]
         counts = collections.Counter(
             (min(a, b), max(a, b), zone)
