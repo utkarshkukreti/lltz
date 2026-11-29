@@ -141,14 +141,8 @@ def process_longitude(
             fields += [subexponential(value, order) for value in encoded]
         return pack(fields)
 
-    def encode(
-        x_min: int,
-        x_max: int,
-        y_min: int,
-        y_max: int,
-        depth: int,
-    ) -> tuple[Node, int, float]:
-        box = shapely.box(x_min, y_min, x_max, y_max)
+    def encode(x_min: int, y_min: int, width: int, depth: int) -> tuple[Node, int, float]:
+        box = shapely.box(x_min, y_min, x_min + width, y_min + width)
         match_indexes = sorted(map(int, str_tree.query(box, predicate="intersects")))
         if not match_indexes:
             return 0 << 30, 0, 0.0
@@ -156,19 +150,12 @@ def process_longitude(
             return (1 << 30) | indexes[match_indexes[0]], 0, 0.0
         area = 0.25**depth
         if depth >= quadtree_max_depth:
-            leaf = make_leaf(match_indexes, box, x_min, y_min, x_max - x_min)
+            leaf = make_leaf(match_indexes, box, x_min, y_min, width)
             assert leaf is not None
             return leaf, len(leaf), area * len(leaf)
-        x_mid = (x_min + x_max) // 2
-        y_mid = (y_min + y_max) // 2
+        half = width // 2
         children = [
-            encode(cx_min, cx_max, cy_min, cy_max, depth + 1)
-            for cx_min, cx_max, cy_min, cy_max in [
-                (x_min, x_mid, y_min, y_mid),
-                (x_mid, x_max, y_min, y_mid),
-                (x_min, x_mid, y_mid, y_max),
-                (x_mid, x_max, y_mid, y_max),
-            ]
+            encode(x_min + dx, y_min + dy, half, depth + 1) for dy in (0, half) for dx in (0, half)
         ]
         header_bits = 8 + sum(
             0 if node == 0 else timezone_bits if isinstance(node, int) else 24
@@ -178,23 +165,14 @@ def process_longitude(
         split_bytes = header_bytes + sum(child_bytes for _, child_bytes, _ in children)
         split_cost = area * header_bytes + sum(child_cost for _, _, child_cost in children)
         if len(match_indexes) <= 8:
-            leaf = make_leaf(match_indexes, box, x_min, y_min, x_max - x_min)
+            leaf = make_leaf(match_indexes, box, x_min, y_min, width)
             if leaf is not None:
                 leaf_cost = area * len(leaf)
                 if split_bytes - len(leaf) >= 12 * (leaf_cost - split_cost):
                     return leaf, len(leaf), leaf_cost
         return [node for node, _, _ in children], split_bytes, split_cost
 
-    return [
-        encode(
-            longitude * SCALE,
-            (longitude + 1) * SCALE,
-            latitude * SCALE,
-            (latitude + 1) * SCALE,
-            0,
-        )[0]
-        for latitude in range(180)
-    ]
+    return [encode(longitude * SCALE, latitude * SCALE, SCALE, 0)[0] for latitude in range(180)]
 
 
 def map_timezones(
