@@ -152,16 +152,16 @@ def process_longitude(
         children = [
             encode(x_min + dx, y_min + dy, half, depth + 1) for dy in (0, half) for dx in (0, half)
         ]
-        header_bits = 8 + sum(
-            0 if node == 0 else timezone_bits if isinstance(node, int) else 24
-            for node, _, _ in children
+        nodes, sizes, costs = zip(*children)
+        header_bits = sum(
+            timezone_bits if isinstance(node, int) else 24 for node in nodes if node != 0
         )
-        header_bytes = -(-header_bits // 8)
-        split_bytes = header_bytes + sum(child_bytes for _, child_bytes, _ in children)
-        split_cost = area * header_bytes + sum(child_cost for _, _, child_cost in children)
+        header_bytes = 1 + (header_bits + 7) // 8
+        split_bytes = header_bytes + sum(sizes)
+        split_cost = area * header_bytes + sum(costs)
         if leaf is not None and split_bytes - len(leaf) >= 12 * (area * len(leaf) - split_cost):
             return leaf, len(leaf), area * len(leaf)
-        return [node for node, _, _ in children], split_bytes, split_cost
+        return list(nodes), split_bytes, split_cost
 
     return [encode(longitude * SCALE, latitude * SCALE, SCALE, 0)[0] for latitude in range(180)]
 
