@@ -17,27 +17,23 @@ export type Variant = (typeof VARIANTS)[number]
 const SCALE = 1_000_000
 
 /**
- * Default timezones returned when querying latitude 90 (North Pole).
- * Since lines of longitude converge at the poles, all GMT offsets are technically valid.
- */
-const DEFAULT_LATITUDE_90 = [
-  'Etc/GMT',
-  ...Array.from({ length: 12 }, (_, i) => `Etc/GMT+${i + 1}`),
-  ...Array.from({ length: 12 }, (_, i) => `Etc/GMT-${i + 1}`),
-]
-
-/**
- * Default timezones returned when querying longitude -180 or 180 (International Date Line).
- * Can be either GMT+12 or GMT-12.
- */
-const DEFAULT_LONGITUDE_ABS_180 = ['Etc/GMT+12', 'Etc/GMT-12']
-
-/**
  * 'Etc/GMT' timezone IDs for UTC offsets -12 to +12, indexed by offset + 12.
  */
 const ETC_GMT = Array.from({ length: 25 }, (_, index) =>
   index === 12 ? 'Etc/GMT' : index > 12 ? `Etc/GMT-${index - 12}` : `Etc/GMT+${12 - index}`,
 )
+
+/**
+ * Default timezones returned when querying latitude 90 (North Pole).
+ * Since lines of longitude converge at the poles, all GMT offsets are technically valid.
+ */
+const DEFAULT_LATITUDE_90 = [ETC_GMT[12]!, ...ETC_GMT.slice(0, 12).reverse(), ...ETC_GMT.slice(13)]
+
+/**
+ * Default timezones returned when querying longitude -180 or 180 (International Date Line).
+ * Can be either GMT+12 or GMT-12.
+ */
+const DEFAULT_LONGITUDE_ABS_180 = [ETC_GMT[0]!, ETC_GMT[24]!]
 
 const getWord = (dataView: DataView, bitOffset: number) =>
   dataView.getUint32(bitOffset >>> 3, false) << (bitOffset & 7)
