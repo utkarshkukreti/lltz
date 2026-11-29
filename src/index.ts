@@ -40,56 +40,103 @@ const ETC_GMT = Array.from({ length: 25 }, (_, index) =>
 )
 
 /**
- * Checks if the point (x, y) is on a polyline chain or if a ray cast from it in the +x direction
- * crosses the chain an odd number of times, including right-edge endpoint toggles at x === width.
+ * Finds the timezones of the point (x, y) in a quadtree leaf by decoding its chains of
+ * subexponential-coded coordinate deltas and casting a ray from the point in the +x direction.
  * @param dataView - The DataView of the binary data.
+ * @param timezones - The timezone IDs, indexed by the timezone indexes stored in the leaf.
+ * @param offset - The offset to the leaf.
  * @param x - The integer-scaled x coordinate of the point relative to the cell's base x.
  * @param y - The integer-scaled y coordinate of the point relative to the cell's base y.
  * @param width - The integer-scaled width of the cell.
- * @param offset - The offset to the first point of the chain.
- * @param pointsCount - The number of points in the chain.
- * @returns 'on' if the point is on the chain, otherwise a boolean indicating if the number of
- * crossings is odd.
+ * @returns The timezone IDs of the zones the point is in or on, or null if there are none.
  */
-const crossChain = (
+const lookupLeaf = (
   dataView: DataView,
+  timezones: string[],
+  offset: number,
   x: number,
   y: number,
   width: number,
-  offset: number,
-  pointsCount: number,
-): 'on' | boolean => {
-  let point = dataView.getUint32(offset, true)
-  let xPrevious = point & 0xffff
-  let yPrevious = point >>> 16
-  offset += 4
-  let odd = xPrevious === width && yPrevious > 0 && yPrevious <= y
-  for (let i = 1; i < pointsCount; i++) {
-    point = dataView.getUint32(offset, true)
-    const xCurrent = point & 0xffff
-    const yCurrent = point >>> 16
-    offset += 4
-    if (yPrevious < y ? yCurrent >= y : yPrevious > y ? yCurrent <= y : true) {
-      const dx = xCurrent - xPrevious
-      const dy = yCurrent - yPrevious
-      const dpx = x - xPrevious
-      const dpy = y - yPrevious
-      const crossProduct = dx * dpy - dy * dpx
-      if (
-        crossProduct === 0 &&
-        ((x >= xPrevious && x <= xCurrent) || (x >= xCurrent && x <= xPrevious)) &&
-        ((y >= yPrevious && y <= yCurrent) || (y >= yCurrent && y <= yPrevious))
-      )
-        return 'on'
-      if (yCurrent > y !== yPrevious > y) {
-        if (yCurrent > yPrevious === crossProduct > 0) odd = !odd
+): string[] | null => {
+  const count = dataView.getUint8(offset)
+  let inside = dataView.getUint8(offset + 1)
+  const indexesOffset = offset + 2
+  offset = indexesOffset + count * 2
+  const chainsCount = dataView.getUint16(offset, true)
+  offset += 2
+  let on = 0
+  for (let chain = 0; chain < chainsCount; chain++) {
+    const chainHeader = dataView.getUint32(offset, true)
+    const insideMask = chainHeader & 0xff
+    const onMask = (chainHeader >>> 8) & 0xff
+    const order = chainHeader >>> 28
+    const orderPlus1 = order + 1
+    const shortShift = 31 - order
+    const segmentsCount = (chainHeader >>> 16) & 0xfff
+    const startPoint = dataView.getUint32(offset + 4, true)
+    let xPrevious = startPoint & 0xffff
+    let yPrevious = startPoint >>> 16
+    let bitOffset = (offset + 8) << 3
+    let dx = 0
+    let dy = 0
+    let odd = xPrevious === width && yPrevious > 0 && yPrevious <= y
+    let isOn = false
+    for (let i = 0; i < segmentsCount; i++) {
+      let encodedX = 0
+      let encodedY = 0
+      for (let axis = 0; axis < 2; axis++) {
+        const word = dataView.getUint32(bitOffset >>> 3, false) << (bitOffset & 7)
+        const quotient = Math.clz32(~word)
+        const isLarge = word >>> 31
+        const totalBits = orderPlus1 - isLarge + (quotient << 1)
+        const payload =
+          totalBits <= 25
+            ? word << quotient
+            : dataView.getUint32((bitOffset + quotient) >>> 3, false) <<
+              ((bitOffset + quotient) & 7)
+        bitOffset += totalBits
+        const encoded = (payload | (word & 0x80000000)) >>> (shortShift - quotient + isLarge)
+        if (axis === 0) encodedX = encoded
+        else encodedY = encoded
       }
+      dx += (encodedX >>> 1) ^ -(encodedX & 1)
+      dy += (encodedY >>> 1) ^ -(encodedY & 1)
+      const xCurrent = xPrevious + dx
+      const yCurrent = yPrevious + dy
+      if (!isOn && (yPrevious < y ? yCurrent >= y : yPrevious > y ? yCurrent <= y : true)) {
+        const dpx = x - xPrevious
+        const dpy = y - yPrevious
+        const crossProduct = dx * dpy - dy * dpx
+        if (
+          crossProduct === 0 &&
+          ((x >= xPrevious && x <= xCurrent) || (x >= xCurrent && x <= xPrevious)) &&
+          ((y >= yPrevious && y <= yCurrent) || (y >= yCurrent && y <= yPrevious))
+        )
+          isOn = true
+        else if (yCurrent > y !== yPrevious > y) {
+          if (yCurrent > yPrevious === crossProduct > 0) odd = !odd
+        }
+      }
+      xPrevious = xCurrent
+      yPrevious = yCurrent
     }
-    xPrevious = xCurrent
-    yPrevious = yCurrent
+    if (xPrevious === width && yPrevious > 0 && yPrevious <= y) odd = !odd
+    if (isOn) on |= onMask
+    else if (odd) inside ^= insideMask
+    offset = (bitOffset + 7) >>> 3
   }
-  if (xPrevious === width && yPrevious > 0 && yPrevious <= y) odd = !odd
-  return odd
+  const active = inside | on
+  if (active === 0) return null
+  if ((active & (active - 1)) === 0)
+    return [timezones[dataView.getUint16(indexesOffset + (31 - Math.clz32(active)) * 2, true)]!]
+  const output: string[] = []
+  for (let i = 0; i < count; i++) {
+    if ((active >> i) & 1) {
+      const timezone = timezones[dataView.getUint16(indexesOffset + i * 2, true)]!
+      if (!output.includes(timezone)) output.push(timezone)
+    }
+  }
+  return output
 }
 
 export type Lookup =
@@ -184,43 +231,15 @@ export const make = (
       if (tag === 1) {
         return [timezones[value & ((1 << 30) - 1)]!]
       } else if (tag === 2) {
-        offset = baseOffset + (value & ((1 << 30) - 1))
-        const count = dataView.getUint8(offset)
-        let inside = dataView.getUint8(offset + 1)
-        offset += 2
-        const indexesOffset = offset
-        offset += count * 2
-        const chainsCount = dataView.getUint16(offset, true)
-        offset += 2
-        const x = longitudeInteger - xMin
-        const y = latitudeInteger - yMin
-        const width = xMax - xMin
-        let on = 0
-        for (let i = 0; i < chainsCount; i++) {
-          const insideMask = dataView.getUint8(offset)
-          const onMask = dataView.getUint8(offset + 1)
-          const pointsCount = dataView.getUint16(offset + 2, true)
-          offset += 4
-          const where = crossChain(dataView, x, y, width, offset, pointsCount)
-          if (where === 'on') on |= onMask
-          else if (where) inside ^= insideMask
-          offset += pointsCount * 4
-        }
-        const active = inside | on
-        if (active !== 0) {
-          if ((active & (active - 1)) === 0) {
-            const index = 31 - Math.clz32(active)
-            return [timezones[dataView.getUint16(indexesOffset + index * 2, true)]!]
-          }
-          const output: string[] = []
-          for (let i = 0; i < count; i++) {
-            if ((active >> i) & 1) {
-              const timezone = timezones[dataView.getUint16(indexesOffset + i * 2, true)]!
-              if (!output.includes(timezone)) output.push(timezone)
-            }
-          }
-          return output
-        }
+        const result = lookupLeaf(
+          dataView,
+          timezones,
+          baseOffset + (value & ((1 << 30) - 1)),
+          longitudeInteger - xMin,
+          latitudeInteger - yMin,
+          xMax - xMin,
+        )
+        if (result !== null) return result
       }
     }
     if (latitude === 90) {

@@ -1,5 +1,6 @@
 import collections
 import concurrent.futures
+import itertools
 import json
 import struct
 from pathlib import Path
@@ -12,6 +13,23 @@ import typer
 SCALE = 1_000_000
 
 type Node = int | bytes | list[Node]
+
+
+def encode_subexponential(values: list[int], order: int) -> bytes:
+    bits = 0
+    bit_count = 0
+    for value in values:
+        if value < (1 << order):
+            width, code = order + 1, value
+        else:
+            bit_length = value.bit_length() - 1
+            quotient = bit_length - order + 1
+            width = quotient + 1 + bit_length
+            code = (((1 << quotient) - 1) << (bit_length + 1)) | (value ^ (1 << bit_length))
+        bits = (bits << width) | code
+        bit_count += width
+    padding = -bit_count & 7
+    return (bits << padding).to_bytes((bit_count + padding) // 8)
 
 
 def to_polygons(
@@ -115,9 +133,25 @@ def process_longitude(
                 buffer.extend(struct.pack("<H", indexes[index]))
             buffer.extend(struct.pack("<H", len(chains)))
             for (inside_mask, on_mask), points in chains:
-                buffer.extend(struct.pack("<BBH", inside_mask, on_mask, len(points)))
-                for x, y in points:
-                    buffer.extend(struct.pack("<HH", x, y))
+                assert 1 < len(points) <= 4096
+                deltas = [(0, 0)] + [
+                    (x1 - x0, y1 - y0) for (x0, y0), (x1, y1) in itertools.pairwise(points)
+                ]
+                encoded = [
+                    (residual << 1) ^ (residual >> 31)
+                    for (dx0, dy0), (dx1, dy1) in itertools.pairwise(deltas)
+                    for residual in (dx1 - dx0, dy1 - dy0)
+                ]
+                order = min(
+                    range(16),
+                    key=lambda order: sum(
+                        1 + order if value < (1 << order) else 2 * value.bit_length() - order
+                        for value in encoded
+                    ),
+                )
+                header = (order << 12) | (len(points) - 1)
+                buffer.extend(struct.pack("<BBHHH", inside_mask, on_mask, header, *points[0]))
+                buffer.extend(encode_subexponential(encoded, order))
             return bytes(buffer)
         else:
             x_mid = (x_min + x_max) // 2
@@ -247,6 +281,7 @@ def main(lltz_path: Path, geojson_paths: list[Path], *, quadtree_max_depth: int 
     for row in zip(*cells):
         output.extend(struct.pack(f"<{len(row)}I", *row))
     output.extend(nodes)
+    output.extend(b"\x00\x00\x00\x00")
     lltz_path.parent.mkdir(parents=True, exist_ok=True)
     lltz_path.write_bytes(output)
 
