@@ -44,14 +44,14 @@
     "test": "node --max-old-space-size=8192 tests/index.ts"
   },
   "devDependencies": {
-    "@types/node": "24.19.2",
+    "@types/node": "24.19.4",
     "geo-tz": "8.1.11",
     "oxfmt": "0.80.0",
     "oxlint": "1.95.0",
-    "oxlint-tsgolint": "7.0.2008",
-    "tinybench": "6.2.3",
-    "tsdown": "0.23.4",
+    "oxlint-tsgolint": "7.0.2009",
+    "tinybench": "6.2.5",
+    "tsdown": "0.23.7",
     "typescript": "7.0.2"
   },
-  "packageManager": "pnpm@12.17.0"
+  "packageManager": "pnpm@12.24.0"
 }
