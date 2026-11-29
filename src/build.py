@@ -15,29 +15,19 @@ SCALE = 1_000_000
 type Node = int | bytes | list[Node]
 
 
-class BitWriter:
-    def __init__(self) -> None:
-        self.bits = 0
-        self.bit_count = 0
+def bits(value: int, width: int) -> str:
+    return f"{value:0{width}b}"
 
-    def write(self, value: int, width: int) -> None:
-        self.bits = (self.bits << width) | value
-        self.bit_count += width
 
-    def write_subexponential(self, value: int, order: int) -> None:
-        if value < (1 << order):
-            self.write(value, order + 1)
-        else:
-            bit_length = value.bit_length() - 1
-            quotient = bit_length - order + 1
-            self.write(
-                (((1 << quotient) - 1) << (bit_length + 1)) | (value ^ (1 << bit_length)),
-                quotient + 1 + bit_length,
-            )
+def pack(fields: list[str]) -> bytes:
+    joined = "".join(fields)
+    return int(joined + "0" * (-len(joined) % 8), 2).to_bytes(-(-len(joined) // 8))
 
-    def to_bytes(self) -> bytes:
-        padding = -self.bit_count & 7
-        return (self.bits << padding).to_bytes((self.bit_count + padding) // 8)
+
+def subexponential(value: int, order: int) -> str:
+    if value < 1 << order:
+        return bits(value, order + 1)
+    return "1" * (value.bit_length() - order) + "0" + f"{value:b}"[1:]
 
 
 def to_polygons(
@@ -129,14 +119,9 @@ def process_longitude(
             return None
         count = len(match_indexes)
         coordinate_bits = width.bit_length()
-        bit_writer = BitWriter()
-        bit_writer.write(((count - 1) << count) | right_bottom_mask, 3 + count)
-        if len(chains) == 1:
-            bit_writer.write(0, 1)
-        else:
-            bit_writer.write(256 | len(chains), 9)
-        for index in match_indexes:
-            bit_writer.write(indexes[index], timezone_bits)
+        fields = [bits(count - 1, 3), bits(right_bottom_mask, count)]
+        fields.append("0" if len(chains) == 1 else "1" + bits(len(chains), 8))
+        fields += [bits(indexes[index], timezone_bits) for index in match_indexes]
         for (inside_mask, on_mask), points in chains:
             deltas = [(0, 0)] + [
                 (x1 - x0, y1 - y0) for (x0, y0), (x1, y1) in itertools.pairwise(points)
@@ -154,30 +139,24 @@ def process_longitude(
                 ),
             )
             if inside_mask != on_mask:
-                bit_writer.write((inside_mask << count) | on_mask, 1 + count * 2)
-            elif count > 1:
-                bit_writer.write((1 << count) | on_mask, 1 + count)
+                fields.append("0" + bits(inside_mask, count) + bits(on_mask, count))
             else:
-                bit_writer.write(1, 1)
+                fields.append("1" + (bits(on_mask, count) if count > 1 else ""))
             is_long = len(points) > 33
-            length_bits = 12 if is_long else 5
-            bit_writer.write(
-                (((order << 1) | is_long) << length_bits) | (len(points) - 2), 5 + length_bits
-            )
+            fields += [
+                bits(order, 4),
+                bits(is_long, 1),
+                bits(len(points) - 2, 12 if is_long else 5),
+            ]
             x_start, y_start = points[0]
             if x_start in (0, width):
-                bit_writer.write(
-                    ((4 | (x_start == width)) << coordinate_bits) | y_start, 3 + coordinate_bits
-                )
+                fields.append("10" + bits(x_start == width, 1) + bits(y_start, coordinate_bits))
             elif y_start in (0, width):
-                bit_writer.write(
-                    ((6 | (y_start == width)) << coordinate_bits) | x_start, 3 + coordinate_bits
-                )
+                fields.append("11" + bits(y_start == width, 1) + bits(x_start, coordinate_bits))
             else:
-                bit_writer.write((x_start << coordinate_bits) | y_start, 1 + coordinate_bits * 2)
-            for value in encoded:
-                bit_writer.write_subexponential(value, order)
-        return bit_writer.to_bytes()
+                fields.append("0" + bits(x_start, coordinate_bits) + bits(y_start, coordinate_bits))
+            fields += [subexponential(value, order) for value in encoded]
+        return pack(fields)
 
     def encode(
         x_min: int,
@@ -292,15 +271,13 @@ def main(lltz_path: Path, geojson_paths: list[Path], *, quadtree_max_depth: int 
                 return (2 << 30) | store(node)
             case list():
                 children = [resolve(child) for child in node]
-                bit_writer = BitWriter()
-                bit_writer.write(
-                    sum((child >> 30) << (index * 2) for index, child in enumerate(children)), 8
-                )
-                for child in children:
-                    tag = child >> 30
-                    if tag != 0:
-                        bit_writer.write(child & ((1 << 30) - 1), timezone_bits if tag == 1 else 24)
-                return (3 << 30) | store(bit_writer.to_bytes())
+                fields = [bits(child >> 30, 2) for child in reversed(children)]
+                fields += [
+                    bits(child & ((1 << 30) - 1), timezone_bits if child >> 30 == 1 else 24)
+                    for child in children
+                    if child >> 30 != 0
+                ]
+                return (3 << 30) | store(pack(fields))
             case _:
                 return node
 
