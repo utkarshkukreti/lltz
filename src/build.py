@@ -149,8 +149,10 @@ def process_longitude(
         elif len(match_indexes) == 1 and geometries[match_indexes[0]].contains(box):
             return (1 << 30) | indexes[match_indexes[0]], 0, 0.0
         area = 0.25**depth
+        leaf = (
+            make_leaf(match_indexes, box, x_min, y_min, width) if len(match_indexes) <= 8 else None
+        )
         if depth >= quadtree_max_depth:
-            leaf = make_leaf(match_indexes, box, x_min, y_min, width)
             assert leaf is not None
             return leaf, len(leaf), area * len(leaf)
         half = width // 2
@@ -164,12 +166,8 @@ def process_longitude(
         header_bytes = -(-header_bits // 8)
         split_bytes = header_bytes + sum(child_bytes for _, child_bytes, _ in children)
         split_cost = area * header_bytes + sum(child_cost for _, _, child_cost in children)
-        if len(match_indexes) <= 8:
-            leaf = make_leaf(match_indexes, box, x_min, y_min, width)
-            if leaf is not None:
-                leaf_cost = area * len(leaf)
-                if split_bytes - len(leaf) >= 12 * (leaf_cost - split_cost):
-                    return leaf, len(leaf), leaf_cost
+        if leaf is not None and split_bytes - len(leaf) >= 12 * (area * len(leaf) - split_cost):
+            return leaf, len(leaf), area * len(leaf)
         return [node for node, _, _ in children], split_bytes, split_cost
 
     return [encode(longitude * SCALE, latitude * SCALE, SCALE, 0)[0] for latitude in range(180)]
