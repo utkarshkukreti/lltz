@@ -63,6 +63,8 @@ def process_longitude(
             return (1 << 30) | indexes[match_indexes[0]]
         elif depth >= quadtree_max_depth:
             assert len(match_indexes) <= 8
+            width = x_max - x_min
+            height = y_max - y_min
             rings = [
                 (zone, [(x - x_min, y - y_min) for x, y in ring])
                 for zone, index in enumerate(match_indexes)
@@ -78,6 +80,10 @@ def process_longitude(
             for (a, b, zone), count in counts.items():
                 inside_mask, on_mask = masks[a, b]
                 masks[a, b] = (inside_mask | (count % 2) << zone, on_mask | 1 << zone)
+            right_bottom_mask = 0
+            for (a, b), (inside_mask, _) in masks.items():
+                if a[0] == b[0] == width and min(a[1], b[1]) == 0 and max(a[1], b[1]) > 0:
+                    right_bottom_mask ^= inside_mask
             chains = []
             for _, ring in rings:
                 start = len(chains)
@@ -85,6 +91,13 @@ def process_longitude(
                     mask = masks.pop((min(a, b), max(a, b)), None)
                     if mask is None:
                         continue
+                    inside_mask, on_mask = mask
+                    is_box_edge = a != b and (
+                        a[0] == b[0] in (0, width) or a[1] == b[1] in (0, height)
+                    )
+                    if is_box_edge and inside_mask == on_mask:
+                        continue
+                    mask = (0, on_mask) if (is_box_edge or a == b) else (inside_mask, on_mask)
                     if len(chains) > start and chains[-1][0] == mask and chains[-1][1][-1] == a:
                         chains[-1][1].append(b)
                     else:
@@ -97,7 +110,7 @@ def process_longitude(
                     mask, points = chains.pop()
                     chains[start] = (mask, points + chains[start][1][1:])
             buffer = bytearray()
-            buffer.extend(struct.pack("<B", len(match_indexes)))
+            buffer.extend(struct.pack("<BB", len(match_indexes), right_bottom_mask))
             for index in match_indexes:
                 buffer.extend(struct.pack("<H", indexes[index]))
             buffer.extend(struct.pack("<H", len(chains)))
@@ -225,7 +238,7 @@ def main(lltz_path: Path, geojson_paths: list[Path], *, quadtree_max_depth: int 
         tqdm.tqdm.write(str(bar))
         mappings = [list(range(len(timezones))), *(future.result() for future in mapping_futures)]
     output = bytearray()
-    output.extend(b"LLTZ2\x00\x00\x00")
+    output.extend(b"LLTZ3\x00\x00\x00")
     timezones_bytes = "\0".join(timezones).encode("utf-8")
     output.extend(struct.pack("<H", len(timezones_bytes)))
     output.extend(timezones_bytes)

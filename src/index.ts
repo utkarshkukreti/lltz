@@ -1,7 +1,7 @@
 /**
  * The expected header for the LLTZ binary file format.
  */
-const HEADER = 'LLTZ2\0\0\0'
+const HEADER = 'LLTZ3\0\0\0'
 
 /**
  * The data variants, in the order their timezone mappings are stored in the binary format.
@@ -41,10 +41,11 @@ const ETC_GMT = Array.from({ length: 25 }, (_, index) =>
 
 /**
  * Checks if the point (x, y) is on a polyline chain or if a ray cast from it in the +x direction
- * crosses the chain an odd number of times.
+ * crosses the chain an odd number of times, including right-edge endpoint toggles at x === width.
  * @param dataView - The DataView of the binary data.
  * @param x - The integer-scaled x coordinate of the point relative to the cell's base x.
  * @param y - The integer-scaled y coordinate of the point relative to the cell's base y.
+ * @param width - The integer-scaled width of the cell.
  * @param offset - The offset to the first point of the chain.
  * @param pointsCount - The number of points in the chain.
  * @returns 'on' if the point is on the chain, otherwise a boolean indicating if the number of
@@ -54,36 +55,40 @@ const crossChain = (
   dataView: DataView,
   x: number,
   y: number,
+  width: number,
   offset: number,
   pointsCount: number,
 ): 'on' | boolean => {
-  let xPrevious = dataView.getUint16(offset, true)
-  offset += 2
-  let yPrevious = dataView.getUint16(offset, true)
-  offset += 2
-  let odd = false
+  let point = dataView.getUint32(offset, true)
+  let xPrevious = point & 0xffff
+  let yPrevious = point >>> 16
+  offset += 4
+  let odd = xPrevious === width && yPrevious > 0 && yPrevious <= y
   for (let i = 1; i < pointsCount; i++) {
-    const xCurrent = dataView.getUint16(offset, true)
-    offset += 2
-    const yCurrent = dataView.getUint16(offset, true)
-    offset += 2
-    const dx = xCurrent - xPrevious
-    const dy = yCurrent - yPrevious
-    const dpx = x - xPrevious
-    const dpy = y - yPrevious
-    const crossProduct = dx * dpy - dy * dpx
-    if (
-      crossProduct === 0 &&
-      ((x >= xPrevious && x <= xCurrent) || (x >= xCurrent && x <= xPrevious)) &&
-      ((y >= yPrevious && y <= yCurrent) || (y >= yCurrent && y <= yPrevious))
-    )
-      return 'on'
-    if (yCurrent > y !== yPrevious > y) {
-      if (yCurrent > yPrevious === crossProduct > 0) odd = !odd
+    point = dataView.getUint32(offset, true)
+    const xCurrent = point & 0xffff
+    const yCurrent = point >>> 16
+    offset += 4
+    if (yPrevious < y ? yCurrent >= y : yPrevious > y ? yCurrent <= y : true) {
+      const dx = xCurrent - xPrevious
+      const dy = yCurrent - yPrevious
+      const dpx = x - xPrevious
+      const dpy = y - yPrevious
+      const crossProduct = dx * dpy - dy * dpx
+      if (
+        crossProduct === 0 &&
+        ((x >= xPrevious && x <= xCurrent) || (x >= xCurrent && x <= xPrevious)) &&
+        ((y >= yPrevious && y <= yCurrent) || (y >= yCurrent && y <= yPrevious))
+      )
+        return 'on'
+      if (yCurrent > y !== yPrevious > y) {
+        if (yCurrent > yPrevious === crossProduct > 0) odd = !odd
+      }
     }
     xPrevious = xCurrent
     yPrevious = yCurrent
   }
+  if (xPrevious === width && yPrevious > 0 && yPrevious <= y) odd = !odd
   return odd
 }
 
@@ -140,7 +145,7 @@ export const make = (
   const offsetsOffset = offset
   offset += 180 * 360 * 4
   const baseOffset = offset
-  return (latitude: number, longitude: number): string[] => {
+  const lookup = (latitude: number, longitude: number): string[] => {
     if (!(latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180))
       throw new Error(`invalid latitude or longitude: ${latitude}, ${longitude}`)
     const latitudeIndex = Math.min((latitude + 90) | 0, 179)
@@ -158,6 +163,13 @@ export const make = (
       let yMin = latitudeIndex * SCALE
       let xMax = xMin + SCALE
       let yMax = yMin + SCALE
+      const latitudeOverflows = latitudeInteger >= yMax && latitudeIndex < 179
+      const longitudeOverflows = longitudeInteger >= xMax && longitudeIndex < 359
+      if (latitudeOverflows || longitudeOverflows)
+        return lookup(
+          latitudeOverflows ? latitudeInteger / SCALE - 90 : latitude,
+          longitudeOverflows ? longitudeInteger / SCALE - 180 : longitude,
+        )
       while (tag === 3) {
         offset = baseOffset + (value & ((1 << 30) - 1))
         const xMid = (xMin + xMax) >> 1
@@ -174,35 +186,41 @@ export const make = (
       } else if (tag === 2) {
         offset = baseOffset + (value & ((1 << 30) - 1))
         const count = dataView.getUint8(offset)
-        offset += 1
+        let inside = dataView.getUint8(offset + 1)
+        offset += 2
         const indexesOffset = offset
         offset += count * 2
         const chainsCount = dataView.getUint16(offset, true)
         offset += 2
         const x = longitudeInteger - xMin
         const y = latitudeInteger - yMin
-        let inside = 0
+        const width = xMax - xMin
         let on = 0
         for (let i = 0; i < chainsCount; i++) {
           const insideMask = dataView.getUint8(offset)
-          offset += 1
-          const onMask = dataView.getUint8(offset)
-          offset += 1
-          const pointsCount = dataView.getUint16(offset, true)
-          offset += 2
-          const where = crossChain(dataView, x, y, offset, pointsCount)
+          const onMask = dataView.getUint8(offset + 1)
+          const pointsCount = dataView.getUint16(offset + 2, true)
+          offset += 4
+          const where = crossChain(dataView, x, y, width, offset, pointsCount)
           if (where === 'on') on |= onMask
           else if (where) inside ^= insideMask
           offset += pointsCount * 4
         }
-        const output: string[] = []
-        for (let i = 0; i < count; i++) {
-          if (((inside | on) >> i) & 1) {
-            const timezone = timezones[dataView.getUint16(indexesOffset + i * 2, true)]!
-            if (!output.includes(timezone)) output.push(timezone)
+        const active = inside | on
+        if (active !== 0) {
+          if ((active & (active - 1)) === 0) {
+            const index = 31 - Math.clz32(active)
+            return [timezones[dataView.getUint16(indexesOffset + index * 2, true)]!]
           }
+          const output: string[] = []
+          for (let i = 0; i < count; i++) {
+            if ((active >> i) & 1) {
+              const timezone = timezones[dataView.getUint16(indexesOffset + i * 2, true)]!
+              if (!output.includes(timezone)) output.push(timezone)
+            }
+          }
+          return output
         }
-        if (output.length > 0) return output
       }
     }
     if (latitude === 90) {
@@ -215,4 +233,5 @@ export const make = (
       return ETC_GMT.slice(min + 12, max + 13)
     }
   }
+  return lookup
 }

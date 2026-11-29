@@ -7,7 +7,7 @@ This library uses GeoJSON data from [timezone-boundary-builder](https://github.c
 ## Features
 
 - **Fast**: Performs **29-47 million lookups per second** (~21-35ns per op) on an Apple M4 Pro CPU.
-- **Tiny Memory Footprint**: Operates directly on raw binary data (ArrayBuffer/Uint8Array). Memory usage is limited to the LLTZ binary file size (approximately **26MiB**), with no additional object overhead.
+- **Tiny Memory Footprint**: Operates directly on raw binary data (ArrayBuffer/Uint8Array). Memory usage is limited to the LLTZ binary file size (approximately **22MiB**), with no additional object overhead.
 - **Zero Dependencies**: A lightweight, standalone TypeScript library with no external runtime dependencies.
 - **Universal**: Runs in both server (Node.js, Bun) and client (browser) environments.
 - **High Accuracy**: Validated to match [`geo-tz`](https://www.npmjs.com/package/geo-tz) results in **>99.99%** of cases.
@@ -120,7 +120,7 @@ console.log(lookup(40.7128, -74.006)) // ['America/New_York']
 
 The LLTZ binary file format is designed for efficient querying on raw bytes. It consists of the following sections:
 
-- **Header**: The first eight bytes are `LLTZ2\0\0\0`.
+- **Header**: The first eight bytes are `LLTZ3\0\0\0`.
 - **Timezone Strings**: A null-terminated list of timezone IDs.
 - **Variant Mappings**: For each variant (`all`, `1970`, `now`), the index of the timezone ID each timezone maps to in that variant.
 - **Grid Index**: A 180x360 coarse grid (1-degree resolution) for O(1) access.
