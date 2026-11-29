@@ -47,6 +47,7 @@ const getWord = (dataView: DataView, bitOffset: number) =>
  * subexponential-coded coordinate deltas and casting a ray from the point in the +x direction.
  * @param dataView - The DataView of the binary data.
  * @param timezones - The timezone IDs, indexed by the timezone indexes stored in the leaf.
+ * @param timezoneBits - The number of bits in each timezone index.
  * @param offset - The offset to the leaf.
  * @param x - The integer-scaled x coordinate of the point relative to the cell's base x.
  * @param y - The integer-scaled y coordinate of the point relative to the cell's base y.
@@ -56,31 +57,47 @@ const getWord = (dataView: DataView, bitOffset: number) =>
 const lookupLeaf = (
   dataView: DataView,
   timezones: string[],
+  timezoneBits: number,
   offset: number,
   x: number,
   y: number,
   width: number,
 ): string[] | null => {
-  const count = dataView.getUint8(offset)
-  let inside = dataView.getUint8(offset + 1)
-  const indexesOffset = offset + 2
-  offset = indexesOffset + count * 2
-  const chainsCount = dataView.getUint16(offset, true)
-  offset += 2
+  let bitOffset = offset << 3
+  let word = getWord(dataView, bitOffset)
+  const count = (word >>> 29) + 1
+  let inside = (word << 3) >>> (32 - count)
+  const multi = (word << (3 + count)) >>> 31
+  const chainsCount = multi ? (word << (4 + count)) >>> 24 : 1
+  const timezoneBitOffset = bitOffset + 4 + count + (multi ? 8 : 0)
+  bitOffset = timezoneBitOffset + count * timezoneBits
+  const coordinateBits = 32 - Math.clz32(width)
   const rightX = width - x
   let on = 0
   for (let chain = 0; chain < chainsCount; chain++) {
-    const chainHeader = dataView.getUint32(offset, true)
-    const insideMask = chainHeader & 0xff
-    const onMask = (chainHeader >>> 8) & 0xff
-    const order = chainHeader >>> 28
+    word = getWord(dataView, bitOffset)
+    const sameMask = word >>> 31
+    const insideMask = sameMask && count === 1 ? 1 : (word << 1) >>> (32 - count)
+    const onMask = sameMask ? insideMask : (word << (1 + count)) >>> (32 - count)
+    bitOffset += 1 + (sameMask ? (count > 1 ? count : 0) : count << 1)
+    word = getWord(dataView, bitOffset)
+    const order = word >>> 28
     const orderPlus1 = order + 1
     const shortShift = 31 - order
-    const segmentsCount = (chainHeader >>> 16) & 0xfff
-    const startPoint = dataView.getUint32(offset + 4, true)
-    let xPrevious = (startPoint & 0xffff) - x
-    let yPrevious = (startPoint >>> 16) - y
-    let bitOffset = (offset + 8) << 3
+    const isLong = (word << 4) >>> 31
+    const segmentsCount = ((word << 5) >>> (isLong ? 20 : 27)) + 1
+    bitOffset += isLong ? 17 : 10
+    word = getWord(dataView, bitOffset)
+    const onEdge = word >>> 31
+    const edge = (word << 1) >>> 30
+    const coordinate = (word << (onEdge ? 3 : 1)) >>> (32 - coordinateBits)
+    bitOffset += (onEdge ? 3 : 1) + coordinateBits
+    let xPrevious = (onEdge && edge < 2 ? edge * width : coordinate) - x
+    let yPrevious = (edge < 2 ? coordinate : (edge - 2) * width) - y
+    if (!onEdge) {
+      yPrevious = (getWord(dataView, bitOffset) >>> (32 - coordinateBits)) - y
+      bitOffset += coordinateBits
+    }
     let dx = 0
     let dy = 0
     let odd = xPrevious === rightX && yPrevious > -y && yPrevious <= 0
@@ -89,17 +106,14 @@ const lookupLeaf = (
       let encodedX = 0
       let encodedY = 0
       for (let axis = 0; axis < 2; axis++) {
-        const word = dataView.getUint32(bitOffset >>> 3, false) << (bitOffset & 7)
-        const quotient = Math.clz32(~word)
-        const isLarge = word >>> 31
+        const codeWord = getWord(dataView, bitOffset)
+        const quotient = Math.clz32(~codeWord)
+        const isLarge = codeWord >>> 31
         const totalBits = orderPlus1 - isLarge + (quotient << 1)
         const payload =
-          totalBits <= 25
-            ? word << quotient
-            : dataView.getUint32((bitOffset + quotient) >>> 3, false) <<
-              ((bitOffset + quotient) & 7)
+          totalBits <= 25 ? codeWord << quotient : getWord(dataView, bitOffset + quotient)
         bitOffset += totalBits
-        const encoded = (payload | (word & 0x80000000)) >>> (shortShift - quotient + isLarge)
+        const encoded = (payload | (codeWord & 0x80000000)) >>> (shortShift - quotient + isLarge)
         if (axis === 0) encodedX = encoded
         else encodedY = encoded
       }
@@ -122,16 +136,18 @@ const lookupLeaf = (
     if (xPrevious === rightX && yPrevious > -y && yPrevious <= 0) odd = !odd
     if (isOn) on |= onMask
     else if (odd) inside ^= insideMask
-    offset = (bitOffset + 7) >>> 3
   }
   const active = inside | on
   if (active === 0) return null
-  if ((active & (active - 1)) === 0)
-    return [timezones[dataView.getUint16(indexesOffset + (31 - Math.clz32(active)) * 2, true)]!]
+  if ((active & (active - 1)) === 0) {
+    const indexBitOffset = timezoneBitOffset + (31 - Math.clz32(active)) * timezoneBits
+    return [timezones[getWord(dataView, indexBitOffset) >>> (32 - timezoneBits)]!]
+  }
   const output: string[] = []
   for (let i = 0; i < count; i++) {
     if ((active >> i) & 1) {
-      const timezone = timezones[dataView.getUint16(indexesOffset + i * 2, true)]!
+      const indexBitOffset = timezoneBitOffset + i * timezoneBits
+      const timezone = timezones[getWord(dataView, indexBitOffset) >>> (32 - timezoneBits)]!
       if (!output.includes(timezone)) output.push(timezone)
     }
   }
@@ -244,6 +260,7 @@ export const make = (
         const result = lookupLeaf(
           dataView,
           timezones,
+          timezoneBits,
           nodeOffset,
           longitudeInteger - xMin,
           latitudeInteger - yMin,

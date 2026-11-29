@@ -69,6 +69,7 @@ def process_longitude(
     geometries: list[shapely.geometry.base.BaseGeometry],
     indexes: list[int],
     quadtree_max_depth: int,
+    timezone_bits: int,
 ) -> list[Node]:
     for geometry in geometries:
         shapely.prepare(geometry)
@@ -135,11 +136,17 @@ def process_longitude(
                 ):
                     mask, points = chains.pop()
                     chains[start] = (mask, points + chains[start][1][1:])
-            buffer = bytearray()
-            buffer.extend(struct.pack("<BB", len(match_indexes), right_bottom_mask))
+            count = len(match_indexes)
+            coordinate_bits = width.bit_length()
+            bit_writer = BitWriter()
+            bit_writer.write(((count - 1) << count) | right_bottom_mask, 3 + count)
+            if len(chains) == 1:
+                bit_writer.write(0, 1)
+            else:
+                assert len(chains) < 256
+                bit_writer.write(256 | len(chains), 9)
             for index in match_indexes:
-                buffer.extend(struct.pack("<H", indexes[index]))
-            buffer.extend(struct.pack("<H", len(chains)))
+                bit_writer.write(indexes[index], timezone_bits)
             for (inside_mask, on_mask), points in chains:
                 assert 1 < len(points) <= 4096
                 deltas = [(0, 0)] + [
@@ -157,13 +164,33 @@ def process_longitude(
                         for value in encoded
                     ),
                 )
-                header = (order << 12) | (len(points) - 1)
-                buffer.extend(struct.pack("<BBHHH", inside_mask, on_mask, header, *points[0]))
-                bit_writer = BitWriter()
+                if inside_mask != on_mask:
+                    bit_writer.write((inside_mask << count) | on_mask, 1 + count * 2)
+                elif count > 1:
+                    bit_writer.write((1 << count) | on_mask, 1 + count)
+                else:
+                    bit_writer.write(1, 1)
+                is_long = len(points) > 33
+                length_bits = 12 if is_long else 5
+                bit_writer.write(
+                    (((order << 1) | is_long) << length_bits) | (len(points) - 2), 5 + length_bits
+                )
+                x_start, y_start = points[0]
+                if x_start in (0, width):
+                    bit_writer.write(
+                        ((4 | (x_start == width)) << coordinate_bits) | y_start, 3 + coordinate_bits
+                    )
+                elif y_start in (0, width):
+                    bit_writer.write(
+                        ((6 | (y_start == width)) << coordinate_bits) | x_start, 3 + coordinate_bits
+                    )
+                else:
+                    bit_writer.write(
+                        (x_start << coordinate_bits) | y_start, 1 + coordinate_bits * 2
+                    )
                 for value in encoded:
                     bit_writer.write_subexponential(value, order)
-                buffer.extend(bit_writer.to_bytes())
-            return bytes(buffer)
+            return bit_writer.to_bytes()
         else:
             x_mid = (x_min + x_max) // 2
             y_mid = (y_min + y_max) // 2
@@ -286,6 +313,7 @@ def main(lltz_path: Path, geojson_paths: list[Path], *, quadtree_max_depth: int 
                     [geometries[index].intersection(box) for index in indexes],
                     indexes,
                     quadtree_max_depth,
+                    timezone_bits,
                 )
             )
         bar = tqdm.tqdm(cells, desc=geojson_paths[0].name, leave=False, smoothing=0)
