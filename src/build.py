@@ -259,19 +259,12 @@ def main(lltz_path: Path, geojson_paths: list[Path], *, quadtree_max_depth: int 
         cells = [[resolve(node) for node in cell.result()] for cell in bar]
         tqdm.tqdm.write(str(bar))
         mappings = [list(range(len(timezones))), *(future.result() for future in mapping_futures)]
-    output = bytearray()
-    output.extend(b"LLTZ3\x00\x00\x00")
-    timezones_bytes = "\0".join(timezones).encode("utf-8")
-    output.extend(struct.pack("<H", len(timezones_bytes)))
-    output.extend(timezones_bytes)
-    for mapping in mappings:
-        output.extend(struct.pack(f"<{len(mapping)}H", *mapping))
-    for row in zip(*cells):
-        output.extend(struct.pack(f"<{len(row)}I", *row))
-    output.extend(nodes)
-    output.extend(b"\x00\x00\x00\x00")
+    timezones_bytes = "\0".join(timezones).encode()
+    header = b"LLTZ3\0\0\0" + struct.pack("<H", len(timezones_bytes)) + timezones_bytes
+    mappings_bytes = b"".join(struct.pack(f"<{len(mapping)}H", *mapping) for mapping in mappings)
+    offsets_bytes = b"".join(struct.pack(f"<{len(row)}I", *row) for row in zip(*cells))
     lltz_path.parent.mkdir(parents=True, exist_ok=True)
-    lltz_path.write_bytes(output)
+    lltz_path.write_bytes(header + mappings_bytes + offsets_bytes + nodes + bytes(4))
 
 
 if __name__ == "__main__":
