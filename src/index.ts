@@ -99,8 +99,6 @@ const lookupLeaf = (
     let odd = xPrevious === rightX && yPrevious > -y && yPrevious <= 0
     let isOn = false
     for (let i = 0; i < segmentsCount; i++) {
-      let encodedX = 0
-      let encodedY = 0
       for (let axis = 0; axis < 2; axis++) {
         const codeWord = getWord(dataView, bitOffset)
         const quotient = Math.clz32(~codeWord)
@@ -110,11 +108,9 @@ const lookupLeaf = (
           totalBits <= 25 ? codeWord << quotient : getWord(dataView, bitOffset + quotient)
         bitOffset += totalBits
         const encoded = (payload | (codeWord & 0x80000000)) >>> (shortShift - quotient + isLarge)
-        if (axis === 0) encodedX = encoded
-        else encodedY = encoded
+        if (axis === 0) dx += (encoded >>> 1) ^ -(encoded & 1)
+        else dy += (encoded >>> 1) ^ -(encoded & 1)
       }
-      dx += (encodedX >>> 1) ^ -(encodedX & 1)
-      dy += (encodedY >>> 1) ^ -(encodedY & 1)
       const xCurrent = xPrevious + dx
       const yCurrent = yPrevious + dy
       if (yPrevious < 0 ? yCurrent >= 0 : yPrevious > 0 ? yCurrent <= 0 : true) {
