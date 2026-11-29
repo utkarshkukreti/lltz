@@ -75,134 +75,155 @@ def process_longitude(
         shapely.prepare(geometry)
     str_tree = shapely.STRtree(geometries)
 
+    def make_leaf(
+        match_indexes: list[int],
+        box: shapely.geometry.Polygon,
+        x_min: int,
+        y_min: int,
+        width: int,
+    ) -> bytes | None:
+        assert len(match_indexes) <= 8
+        rings = [
+            (zone, [(x - x_min, y - y_min) for x, y in ring])
+            for zone, index in enumerate(match_indexes)
+            for polygon in to_polygons(geometries[index].intersection(box))
+            for ring in polygon
+        ]
+        counts = collections.Counter(
+            (min(a, b), max(a, b), zone)
+            for zone, ring in rings
+            for a, b in zip(ring[-1:] + ring[:-1], ring)
+        )
+        masks = collections.defaultdict(lambda: (0, 0))
+        for (a, b, zone), count in counts.items():
+            inside_mask, on_mask = masks[a, b]
+            masks[a, b] = (inside_mask | (count % 2) << zone, on_mask | 1 << zone)
+        right_bottom_mask = 0
+        for (a, b), (inside_mask, _) in masks.items():
+            if a[0] == b[0] == width and min(a[1], b[1]) == 0 and max(a[1], b[1]) > 0:
+                right_bottom_mask ^= inside_mask
+        chains = []
+        for _, ring in rings:
+            start = len(chains)
+            for a, b in zip(ring[-1:] + ring[:-1], ring):
+                mask = masks.pop((min(a, b), max(a, b)), None)
+                if mask is None:
+                    continue
+                inside_mask, on_mask = mask
+                is_box_edge = a != b and (a[0] == b[0] in (0, width) or a[1] == b[1] in (0, width))
+                if is_box_edge and inside_mask == on_mask:
+                    continue
+                mask = (0, on_mask) if (is_box_edge or a == b) else (inside_mask, on_mask)
+                if len(chains) > start and chains[-1][0] == mask and chains[-1][1][-1] == a:
+                    chains[-1][1].append(b)
+                else:
+                    chains.append((mask, [a, b]))
+            if (
+                len(chains) - start > 1
+                and chains[-1][0] == chains[start][0]
+                and chains[-1][1][-1] == chains[start][1][0]
+            ):
+                mask, points = chains.pop()
+                chains[start] = (mask, points + chains[start][1][1:])
+        if len(chains) >= 256 or any(len(points) > 4096 for _, points in chains):
+            return None
+        count = len(match_indexes)
+        coordinate_bits = width.bit_length()
+        bit_writer = BitWriter()
+        bit_writer.write(((count - 1) << count) | right_bottom_mask, 3 + count)
+        if len(chains) == 1:
+            bit_writer.write(0, 1)
+        else:
+            assert len(chains) < 256
+            bit_writer.write(256 | len(chains), 9)
+        for index in match_indexes:
+            bit_writer.write(indexes[index], timezone_bits)
+        for (inside_mask, on_mask), points in chains:
+            assert 1 < len(points) <= 4096
+            deltas = [(0, 0)] + [
+                (x1 - x0, y1 - y0) for (x0, y0), (x1, y1) in itertools.pairwise(points)
+            ]
+            encoded = [
+                (residual << 1) ^ (residual >> 31)
+                for (dx0, dy0), (dx1, dy1) in itertools.pairwise(deltas)
+                for residual in (dx1 - dx0, dy1 - dy0)
+            ]
+            order = min(
+                range(16),
+                key=lambda order: sum(
+                    1 + order if value < (1 << order) else 2 * value.bit_length() - order
+                    for value in encoded
+                ),
+            )
+            if inside_mask != on_mask:
+                bit_writer.write((inside_mask << count) | on_mask, 1 + count * 2)
+            elif count > 1:
+                bit_writer.write((1 << count) | on_mask, 1 + count)
+            else:
+                bit_writer.write(1, 1)
+            is_long = len(points) > 33
+            length_bits = 12 if is_long else 5
+            bit_writer.write(
+                (((order << 1) | is_long) << length_bits) | (len(points) - 2), 5 + length_bits
+            )
+            x_start, y_start = points[0]
+            if x_start in (0, width):
+                bit_writer.write(
+                    ((4 | (x_start == width)) << coordinate_bits) | y_start, 3 + coordinate_bits
+                )
+            elif y_start in (0, width):
+                bit_writer.write(
+                    ((6 | (y_start == width)) << coordinate_bits) | x_start, 3 + coordinate_bits
+                )
+            else:
+                bit_writer.write((x_start << coordinate_bits) | y_start, 1 + coordinate_bits * 2)
+            for value in encoded:
+                bit_writer.write_subexponential(value, order)
+        return bit_writer.to_bytes()
+
     def encode(
         x_min: int,
         x_max: int,
         y_min: int,
         y_max: int,
         depth: int,
-    ) -> Node:
+    ) -> tuple[Node, int, float]:
         box = shapely.box(x_min, y_min, x_max, y_max)
-        match_indexes = sorted(str_tree.query(box, predicate="intersects"))
+        match_indexes = sorted(map(int, str_tree.query(box, predicate="intersects")))
         if not match_indexes:
-            return 0 << 30
+            return 0 << 30, 0, 0.0
         elif len(match_indexes) == 1 and geometries[match_indexes[0]].contains(box):
-            return (1 << 30) | indexes[match_indexes[0]]
-        elif depth >= quadtree_max_depth:
-            assert len(match_indexes) <= 8
-            width = x_max - x_min
-            height = y_max - y_min
-            rings = [
-                (zone, [(x - x_min, y - y_min) for x, y in ring])
-                for zone, index in enumerate(match_indexes)
-                for polygon in to_polygons(geometries[index].intersection(box))
-                for ring in polygon
+            return (1 << 30) | indexes[match_indexes[0]], 0, 0.0
+        area = 0.25**depth
+        if depth >= quadtree_max_depth:
+            leaf = make_leaf(match_indexes, box, x_min, y_min, x_max - x_min)
+            assert leaf is not None
+            return leaf, len(leaf), area * len(leaf)
+        x_mid = (x_min + x_max) // 2
+        y_mid = (y_min + y_max) // 2
+        children = [
+            encode(cx_min, cx_max, cy_min, cy_max, depth + 1)
+            for cx_min, cx_max, cy_min, cy_max in [
+                (x_min, x_mid, y_min, y_mid),
+                (x_mid, x_max, y_min, y_mid),
+                (x_min, x_mid, y_mid, y_max),
+                (x_mid, x_max, y_mid, y_max),
             ]
-            counts = collections.Counter(
-                (min(a, b), max(a, b), zone)
-                for zone, ring in rings
-                for a, b in zip(ring[-1:] + ring[:-1], ring)
-            )
-            masks = collections.defaultdict(lambda: (0, 0))
-            for (a, b, zone), count in counts.items():
-                inside_mask, on_mask = masks[a, b]
-                masks[a, b] = (inside_mask | (count % 2) << zone, on_mask | 1 << zone)
-            right_bottom_mask = 0
-            for (a, b), (inside_mask, _) in masks.items():
-                if a[0] == b[0] == width and min(a[1], b[1]) == 0 and max(a[1], b[1]) > 0:
-                    right_bottom_mask ^= inside_mask
-            chains = []
-            for _, ring in rings:
-                start = len(chains)
-                for a, b in zip(ring[-1:] + ring[:-1], ring):
-                    mask = masks.pop((min(a, b), max(a, b)), None)
-                    if mask is None:
-                        continue
-                    inside_mask, on_mask = mask
-                    is_box_edge = a != b and (
-                        a[0] == b[0] in (0, width) or a[1] == b[1] in (0, height)
-                    )
-                    if is_box_edge and inside_mask == on_mask:
-                        continue
-                    mask = (0, on_mask) if (is_box_edge or a == b) else (inside_mask, on_mask)
-                    if len(chains) > start and chains[-1][0] == mask and chains[-1][1][-1] == a:
-                        chains[-1][1].append(b)
-                    else:
-                        chains.append((mask, [a, b]))
-                if (
-                    len(chains) - start > 1
-                    and chains[-1][0] == chains[start][0]
-                    and chains[-1][1][-1] == chains[start][1][0]
-                ):
-                    mask, points = chains.pop()
-                    chains[start] = (mask, points + chains[start][1][1:])
-            count = len(match_indexes)
-            coordinate_bits = width.bit_length()
-            bit_writer = BitWriter()
-            bit_writer.write(((count - 1) << count) | right_bottom_mask, 3 + count)
-            if len(chains) == 1:
-                bit_writer.write(0, 1)
-            else:
-                assert len(chains) < 256
-                bit_writer.write(256 | len(chains), 9)
-            for index in match_indexes:
-                bit_writer.write(indexes[index], timezone_bits)
-            for (inside_mask, on_mask), points in chains:
-                assert 1 < len(points) <= 4096
-                deltas = [(0, 0)] + [
-                    (x1 - x0, y1 - y0) for (x0, y0), (x1, y1) in itertools.pairwise(points)
-                ]
-                encoded = [
-                    (residual << 1) ^ (residual >> 31)
-                    for (dx0, dy0), (dx1, dy1) in itertools.pairwise(deltas)
-                    for residual in (dx1 - dx0, dy1 - dy0)
-                ]
-                order = min(
-                    range(16),
-                    key=lambda order: sum(
-                        1 + order if value < (1 << order) else 2 * value.bit_length() - order
-                        for value in encoded
-                    ),
-                )
-                if inside_mask != on_mask:
-                    bit_writer.write((inside_mask << count) | on_mask, 1 + count * 2)
-                elif count > 1:
-                    bit_writer.write((1 << count) | on_mask, 1 + count)
-                else:
-                    bit_writer.write(1, 1)
-                is_long = len(points) > 33
-                length_bits = 12 if is_long else 5
-                bit_writer.write(
-                    (((order << 1) | is_long) << length_bits) | (len(points) - 2), 5 + length_bits
-                )
-                x_start, y_start = points[0]
-                if x_start in (0, width):
-                    bit_writer.write(
-                        ((4 | (x_start == width)) << coordinate_bits) | y_start, 3 + coordinate_bits
-                    )
-                elif y_start in (0, width):
-                    bit_writer.write(
-                        ((6 | (y_start == width)) << coordinate_bits) | x_start, 3 + coordinate_bits
-                    )
-                else:
-                    bit_writer.write(
-                        (x_start << coordinate_bits) | y_start, 1 + coordinate_bits * 2
-                    )
-                for value in encoded:
-                    bit_writer.write_subexponential(value, order)
-            return bit_writer.to_bytes()
-        else:
-            x_mid = (x_min + x_max) // 2
-            y_mid = (y_min + y_max) // 2
-            return [
-                encode(cx_min, cx_max, cy_min, cy_max, depth + 1)
-                for cx_min, cx_max, cy_min, cy_max in [
-                    (x_min, x_mid, y_min, y_mid),
-                    (x_mid, x_max, y_min, y_mid),
-                    (x_min, x_mid, y_mid, y_max),
-                    (x_mid, x_max, y_mid, y_max),
-                ]
-            ]
+        ]
+        header_bits = 8 + sum(
+            0 if node == 0 else timezone_bits if isinstance(node, int) else 24
+            for node, _, _ in children
+        )
+        header_bytes = -(-header_bits // 8)
+        split_bytes = header_bytes + sum(child_bytes for _, child_bytes, _ in children)
+        split_cost = area * header_bytes + sum(child_cost for _, _, child_cost in children)
+        if len(match_indexes) <= 8:
+            leaf = make_leaf(match_indexes, box, x_min, y_min, x_max - x_min)
+            if leaf is not None:
+                leaf_cost = area * len(leaf)
+                if split_bytes - len(leaf) >= 12 * (leaf_cost - split_cost):
+                    return leaf, len(leaf), leaf_cost
+        return [node for node, _, _ in children], split_bytes, split_cost
 
     return [
         encode(
@@ -211,7 +232,7 @@ def process_longitude(
             latitude * SCALE,
             (latitude + 1) * SCALE,
             0,
-        )
+        )[0]
         for latitude in range(180)
     ]
 

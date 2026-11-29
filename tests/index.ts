@@ -35,9 +35,9 @@ for (const variant of variants) {
 
   test(`geo-tz: ${variant} (0.125° grid)`, () => {
     const expectedMismatches = {
-      all: 217,
-      '1970': 216,
-      now: 213,
+      all: 209,
+      '1970': 208,
+      now: 207,
     }[variant]
     let mismatches = 0
     for (let latitude = -90; latitude <= 90; latitude += 1 / 8) {
