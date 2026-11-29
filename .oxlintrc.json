@@ -1,0 +1,14 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "oxc", "typescript", "unicorn"],
+  "categories": { "correctness": "error" },
+  "rules": {
+    "typescript/no-floating-promises": [
+      "error",
+      {
+        "allowForKnownSafeCalls": [{ "from": "package", "package": "node:test", "name": ["test"] }]
+      }
+    ]
+  },
+  "options": { "typeAware": true }
+}

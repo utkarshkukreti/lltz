@@ -244,8 +244,10 @@ export const make = (
           if (tag === 1) return [timezones[word >>> (32 - timezoneBits)]!]
           nodeOffset = baseOffset + (word >>> 8)
         }
-        latitudeInteger >= yMid ? (yMin = yMid) : (yMax = yMid)
-        longitudeInteger >= xMid ? (xMin = xMid) : (xMax = xMid)
+        if (latitudeInteger >= yMid) yMin = yMid
+        else yMax = yMid
+        if (longitudeInteger >= xMid) xMin = xMid
+        else xMax = xMid
       }
       if (tag === 2) {
         const result = lookupLeaf(

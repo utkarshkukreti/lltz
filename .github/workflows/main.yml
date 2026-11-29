@@ -18,6 +18,7 @@ jobs:
       - run: make -j
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm test
       - run: pnpm bench
