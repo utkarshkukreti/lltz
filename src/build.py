@@ -57,15 +57,11 @@ def process_longitude(
             for zone, index in enumerate(match_indexes)
             for ring in to_rings(geometries[index].intersection(box))
         ]
-        counts = collections.Counter(
-            (min(a, b), max(a, b), zone)
-            for zone, ring in rings
-            for a, b in zip(ring[-1:] + ring[:-1], ring)
-        )
         masks = collections.defaultdict(lambda: (0, 0))
-        for (a, b, zone), count in counts.items():
-            inside_mask, on_mask = masks[a, b]
-            masks[a, b] = (inside_mask | (count % 2) << zone, on_mask | 1 << zone)
+        for zone, ring in rings:
+            for a, b in zip(ring[-1:] + ring[:-1], ring):
+                inside_mask, on_mask = masks[min(a, b), max(a, b)]
+                masks[min(a, b), max(a, b)] = (inside_mask ^ 1 << zone, on_mask | 1 << zone)
         right_bottom_mask = 0
         for (a, b), (inside_mask, _) in masks.items():
             if a[0] == b[0] == width and min(a[1], b[1]) == 0 and max(a[1], b[1]) > 0:
