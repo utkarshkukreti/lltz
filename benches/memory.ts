@@ -1,6 +1,8 @@
 import assert from 'node:assert'
 import fs from 'node:fs'
 
+import * as _ from '../tests/_.ts'
+
 let library: 'lltz' | 'geo-tz' | null = null
 
 let variant: 'all' | '1970' | 'now' | null = null
@@ -45,9 +47,11 @@ const get =
 
 assert(get !== null)
 
+const random = _.splitmix32(0)
+
 for (let i = 0; i < 1_000_000; i++) {
-  const latitude = Math.random() * 180 - 90
-  const longitude = Math.random() * 360 - 180
+  const latitude = random() * 180 - 90
+  const longitude = random() * 360 - 180
   get(latitude, longitude)
 }
 
