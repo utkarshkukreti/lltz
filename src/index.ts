@@ -194,6 +194,15 @@ export const make = (
   const offsetsOffset = mappingsOffset + VARIANTS.length * names.length * 2
   const baseOffset = offsetsOffset + 180 * 360 * 4
   const timezoneBits = Math.max(1, 32 - Math.clz32(names.length - 1))
+  // Bit offsets of child references in a node, indexed by (tags << 2) | quadtreeIndex.
+  const childBitOffsets = new Uint16Array(1024)
+  for (let index = 1; index < 1024; index++) {
+    const previousTag = (index >>> ((index & 3) << 1)) & 3
+    if ((index & 3) !== 0)
+      childBitOffsets[index] =
+        childBitOffsets[index - 1]! +
+        (previousTag === 0 ? 0 : previousTag === 1 ? timezoneBits : 24)
+  }
   const zones = [...timezones, ...ETC_GMT]
   const lookupSlow = (latitude: number, longitude: number, value: number): string[] => {
     let tag = value >>> 30
@@ -204,10 +213,9 @@ export const make = (
       const longitudeInteger = ((longitude + 180) * SCALE + 0.5) | 0
       let xMin = longitudeIndex * SCALE
       let yMin = latitudeIndex * SCALE
-      let xMax = xMin + SCALE
-      let yMax = yMin + SCALE
-      const latitudeOverflows = latitudeInteger >= yMax && latitudeIndex < 179
-      const longitudeOverflows = longitudeInteger >= xMax && longitudeIndex < 359
+      let size = SCALE
+      const latitudeOverflows = latitudeInteger >= yMin + SCALE && latitudeIndex < 179
+      const longitudeOverflows = longitudeInteger >= xMin + SCALE && longitudeIndex < 359
       if (latitudeOverflows || longitudeOverflows)
         return lookup(
           latitudeOverflows ? latitudeInteger / SCALE - 90 : latitude,
@@ -215,26 +223,21 @@ export const make = (
         )
       let nodeOffset = baseOffset + (value & ((1 << 30) - 1))
       while (tag === 3) {
-        const xMid = (xMin + xMax) >> 1
-        const yMid = (yMin + yMax) >> 1
-        const quadtreeIndex =
-          ((latitudeInteger >= yMid ? 1 : 0) << 1) | (longitudeInteger >= xMid ? 1 : 0)
+        const half = size >> 1
+        const top = (yMin + half - latitudeInteger - 1) >>> 31
+        const right = (xMin + half - longitudeInteger - 1) >>> 31
+        const quadtreeIndex = (top << 1) | right
         const tags = bytes[nodeOffset]!
         tag = (tags >>> (quadtreeIndex << 1)) & 3
         if (tag !== 0) {
-          let bitOffset = (nodeOffset + 1) << 3
-          for (let i = 0; i < quadtreeIndex; i++) {
-            const childTag = (tags >>> (i << 1)) & 3
-            if (childTag !== 0) bitOffset += childTag === 1 ? timezoneBits : 24
-          }
+          const bitOffset = ((nodeOffset + 1) << 3) + childBitOffsets[(tags << 2) | quadtreeIndex]!
           const word = getWord(dataView, bitOffset)
           if (tag === 1) return [timezones[word >>> (32 - timezoneBits)]!]
           nodeOffset = baseOffset + (word >>> 8)
         }
-        if (latitudeInteger >= yMid) yMin = yMid
-        else yMax = yMid
-        if (longitudeInteger >= xMid) xMin = xMid
-        else xMax = xMid
+        yMin += half & -top
+        xMin += half & -right
+        size = half
       }
       if (tag === 2) {
         const result = lookupLeaf(
@@ -244,7 +247,7 @@ export const make = (
           nodeOffset,
           longitudeInteger - xMin,
           latitudeInteger - yMin,
-          xMax - xMin,
+          size,
         )
         if (result !== null) return result
       }
