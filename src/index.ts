@@ -38,6 +38,9 @@ const DEFAULT_LONGITUDE_ABS_180 = [ETC_GMT[0]!, ETC_GMT[24]!]
 const getWord = (dataView: DataView, bitOffset: number) =>
   dataView.getUint32(bitOffset >>> 3, false) << (bitOffset & 7)
 
+const getWindow = (dataView: DataView, bitOffset: number, lastBitOffset: number) =>
+  getWord(dataView, bitOffset) | (getWord(dataView, Math.min(bitOffset + 25, lastBitOffset)) >>> 25)
+
 /**
  * Finds the timezones of the point (x, y) in a quadtree leaf by decoding its chains of
  * subexponential-coded coordinate deltas and casting a ray from the point in the +x direction.
@@ -69,6 +72,7 @@ const lookupLeaf = (
   bitOffset = timezoneBitOffset + count * timezoneBits
   const coordinateBits = 32 - Math.clz32(width)
   const rightX = width - x
+  const lastBitOffset = (dataView.byteLength - 4) << 3
   let on = 0
   for (let chain = 0; chain < chainsCount; chain++) {
     word = getWord(dataView, bitOffset)
@@ -98,16 +102,20 @@ const lookupLeaf = (
     let dy = 0
     let odd = xPrevious === rightX && yPrevious > -y && yPrevious <= 0
     let isOn = false
+    let window = getWindow(dataView, bitOffset, lastBitOffset)
     for (let i = 0; i < segmentsCount; i++) {
       for (let axis = 0; axis < 2; axis++) {
-        const codeWord = getWord(dataView, bitOffset)
-        const quotient = Math.clz32(~codeWord)
-        const isLarge = codeWord >>> 31
+        const next = getWord(dataView, Math.min(bitOffset + 32, lastBitOffset))
+        const quotient = Math.clz32(~window)
+        const isLarge = window >>> 31
         const totalBits = orderPlus1 - isLarge + (quotient << 1)
-        const payload =
-          totalBits <= 25 ? codeWord << quotient : getWord(dataView, bitOffset + quotient)
+        const payload = (window << quotient) | ((next >>> 1) >>> (31 - quotient))
+        const encoded = (payload | (window & 0x80000000)) >>> (shortShift - quotient + isLarge)
         bitOffset += totalBits
-        const encoded = (payload | (codeWord & 0x80000000)) >>> (shortShift - quotient + isLarge)
+        window =
+          totalBits <= 25
+            ? (window << totalBits) | (next >>> (32 - totalBits))
+            : getWindow(dataView, bitOffset, lastBitOffset)
         if (axis === 0) dx += (encoded >>> 1) ^ -(encoded & 1)
         else dy += (encoded >>> 1) ^ -(encoded & 1)
       }
