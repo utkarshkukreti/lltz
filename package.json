@@ -33,9 +33,9 @@
     "./data/*": "./data/*"
   },
   "scripts": {
-    "bench": "node benches/index.ts",
-    "bench:memory": "node benches/memory.ts lltz:all && node benches/memory.ts geo-tz:all",
-    "build": "tsc && tsdown",
+    "bench": "pnpm build && node benches/index.ts",
+    "bench:memory": "pnpm build && node benches/memory.ts lltz:all && node benches/memory.ts geo-tz:all",
+    "build": "tsdown && tsc",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "lint": "oxlint",

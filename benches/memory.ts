@@ -34,7 +34,7 @@ const timeBefore = performance.now()
 
 const get =
   library === 'lltz'
-    ? (await import('../src/index.ts')).make(fs.readFileSync('data/timezones.lltz'), variant)
+    ? (await import('../dist/index.js')).make(fs.readFileSync('data/timezones.lltz'), variant)
     : variant === 'all'
       ? (await import('geo-tz/all')).find
       : variant === '1970'
