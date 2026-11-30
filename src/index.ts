@@ -194,6 +194,7 @@ export const make = (
   const offsetsOffset = mappingsOffset + VARIANTS.length * names.length * 2
   const baseOffset = offsetsOffset + 180 * 360 * 4
   const timezoneBits = Math.max(1, 32 - Math.clz32(names.length - 1))
+  const zones = [...timezones, ...ETC_GMT]
   const lookupSlow = (latitude: number, longitude: number, value: number): string[] => {
     let tag = value >>> 30
     if (tag !== 0) {
@@ -260,9 +261,13 @@ export const make = (
     const cellIndex =
       Math.min((latitude + 90) | 0, 179) * 360 + Math.min((longitude + 180) | 0, 359)
     const value = dataView.getUint32(offsetsOffset + cellIndex * 4, true)
-    return value >>> 30 === 1
-      ? [timezones[value & ((1 << 30) - 1)]!]
-      : lookupSlow(latitude, longitude, value)
+    const tag = value >>> 30
+    if (tag > 1) return lookupSlow(latitude, longitude, value)
+    const band = Math.floor(longitude / 15 + 0.5)
+    const isEdge = latitude === 90 || Math.abs(longitude) === 180
+    if ((isEdge || Math.ceil(longitude / 15 - 0.5) !== band) && tag === 0)
+      return lookupSlow(latitude, longitude, value)
+    return [zones[(value & ((1 << 30) - 1) & -tag) | ((names.length + 12 + band) & (tag - 1))]!]
   }
   return lookup
 }
