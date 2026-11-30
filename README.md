@@ -6,7 +6,7 @@ This library uses GeoJSON data from [timezone-boundary-builder](https://github.c
 
 ## Features
 
-- **Fast**: Performs **29-47 million lookups per second** (~21-35ns per op) on an Apple M4 Pro CPU.
+- **Fast**: Performs **29-38 million lookups per second** (~26-35ns per op) on an Apple M4 Pro CPU.
 - **Tiny Memory Footprint**: Operates directly on raw binary data (ArrayBuffer/Uint8Array). Memory usage is limited to the LLTZ binary file size (approximately **12MiB**), with no additional object overhead.
 - **Zero Dependencies**: A lightweight, standalone TypeScript library with no external runtime dependencies.
 - **Universal**: Runs in both server (Node.js, Bun) and client (browser) environments.
@@ -14,45 +14,45 @@ This library uses GeoJSON data from [timezone-boundary-builder](https://github.c
 
 ## Performance
 
-The `benches` directory contains performance benchmarks comparing `lltz` with `geo-tz`. These are the performance numbers obtained on Node 24.18.0 on an Apple M4 Pro CPU.
+The `benches` directory contains performance benchmarks comparing `lltz` with `geo-tz`. These are the performance numbers obtained on Node 24.22.3 on an Apple M4 Pro CPU.
 
 ### CPU
 
 ```
-$ node benches/index.ts lltz:all geo-tz:all
-┌─────────┬─────────────────────────────────────────────┬───────────────────┬───────────────────┬────────────────────────┬────────────────────────┬─────────┐
-│ (index) │ Task name                                   │ Latency avg (ns)  │ Latency med (ns)  │ Throughput avg (ops/s) │ Throughput med (ops/s) │ Samples │
-├─────────┼─────────────────────────────────────────────┼───────────────────┼───────────────────┼────────────────────────┼────────────────────────┼─────────┤
-│ 0       │ 'lltz: all: 1000x <random>'                 │ '35340 ± 0.23%'   │ '34792 ± 1626.0'  │ '28667 ± 0.10%'        │ '28742 ± 1345'         │ 28297   │
-│ 1       │ 'lltz: all: 1000x <random> in central US'   │ '21459 ± 0.21%'   │ '21250 ± 875.00'  │ '47195 ± 0.07%'        │ '47059 ± 1920'         │ 46601   │
-│ 2       │ 'geo-tz: all: 1000x <random>'               │ '1366524 ± 5.57%' │ '996770 ± 376750' │ '1040 ± 3.63%'         │ '1003 ± 398'           │ 732     │
-│ 3       │ 'geo-tz: all: 1000x <random> in central US' │ '308456 ± 0.97%'  │ '299646 ± 13687'  │ '3319 ± 0.34%'         │ '3337 ± 153'           │ 3242    │
-└─────────┴─────────────────────────────────────────────┴───────────────────┴───────────────────┴────────────────────────┴────────────────────────┴─────────┘
+$ pnpm bench lltz:all geo-tz:all
+┌─────────┬─────────────────────────────────────────────┬───────────────────┬────────────────────┬────────────────────────┬────────────────────────┬─────────┐
+│ (index) │ Task name                                   │ Latency avg (ns)  │ Latency med (ns)   │ Throughput avg (ops/s) │ Throughput med (ops/s) │ Samples │
+├─────────┼─────────────────────────────────────────────┼───────────────────┼────────────────────┼────────────────────────┼────────────────────────┼─────────┤
+│ 0       │ 'lltz: all: 1000x <random>'                 │ '34806 ± 0.24%'   │ '34000 ± 1583.0'   │ '29094 ± 0.10%'        │ '29412 ± 1375'         │ 28731   │
+│ 1       │ 'lltz: all: 1000x <random> in central US'   │ '26105 ± 0.16%'   │ '25625 ± 1375.0'   │ '38755 ± 0.09%'        │ '39024 ± 2072'         │ 38307   │
+│ 2       │ 'geo-tz: all: 1000x <random>'               │ '1484669 ± 5.84%' │ '1077896 ± 391876' │ '953 ± 3.71%'          │ '928 ± 350'            │ 674     │
+│ 3       │ 'geo-tz: all: 1000x <random> in central US' │ '311157 ± 0.95%'  │ '302041 ± 13583'   │ '3286 ± 0.34%'         │ '3311 ± 149'           │ 3214    │
+└─────────┴─────────────────────────────────────────────┴───────────────────┴────────────────────┴────────────────────────┴────────────────────────┴─────────┘
 ```
 
-lltz is roughly 28x faster than geo-tz for random lookups in the entire world and 14x faster for random lookups in the central US.
+lltz is roughly 31x faster than geo-tz for random lookups in the entire world and 12x faster for random lookups in the central US.
 
 ### Memory
 
 ```
-$ node benches/memory.ts lltz:all && node benches/memory.ts geo-tz:all
+$ pnpm bench:memory
 lltz: all
-Δ time: 61.850 ms
-Δ rss: 38.500 MiB
+Δ time: 43.769 ms
+Δ rss: 23.531 MiB
 Δ heapTotal: 3.500 MiB
-Δ heapUsed: 0.086 MiB
-Δ external: 23.912 MiB
-Δ arrayBuffers: 23.749 MiB
+Δ heapUsed: 1.012 MiB
+Δ external: 9.246 MiB
+Δ arrayBuffers: 9.186 MiB
 geo-tz: all
-Δ time: 1825.895 ms
-Δ rss: 1637.281 MiB
-Δ heapTotal: 1582.344 MiB
-Δ heapUsed: 1466.074 MiB
-Δ external: -1.584 MiB
-Δ arrayBuffers: -1.622 MiB
+Δ time: 1489.973 ms
+Δ rss: 1622.641 MiB
+Δ heapTotal: 1563.594 MiB
+Δ heapUsed: 1480.542 MiB
+Δ external: -1.746 MiB
+Δ arrayBuffers: -1.806 MiB
 ```
 
-Loading the data from disk and then querying 1 million random points is 30x faster with lltz than with geo-tz and uses 43x less memory.
+Loading the data from disk and then querying 1 million random points is 34x faster with lltz than with geo-tz and uses 69x less memory.
 
 ## Usage
 
@@ -121,16 +121,16 @@ console.log(lookup(40.7128, -74.006)) // ['America/New_York']
 The LLTZ binary file format is designed for efficient querying on raw bytes. It consists of the following sections:
 
 - **Header**: The first eight bytes are `LLTZ3\0\0\0`.
-- **Timezone Strings**: A null-terminated list of timezone IDs.
-- **Variant Mappings**: For each variant (`all`, `1970`, `now`), the index of the timezone ID each timezone maps to in that variant.
-- **Grid Index**: A 180x360 coarse grid (1-degree resolution) for O(1) access.
-- **QuadTree Nodes**: Hierarchical spatial subdivision for complex regions. Identical nodes and leaves are stored once.
-- **Boundary Chains**: Polylines of relative integer coordinates, each stored once and shared by the timezones on both sides, for final containment checks.
+- **Timezone Strings**: The byte length as a `u16`, followed by the sorted timezone IDs separated by null bytes.
+- **Variant Mappings**: For each variant (`all`, `1970`, `now`), a `u16` per timezone with the index of the timezone ID it maps to in that variant.
+- **Grid Index**: A 180x360 grid of `u32` cells, one per 1-degree square, for O(1) access. The top 2 bits mark a cell as empty (ocean), a single timezone, a leaf or a quadtree node, and the low 30 bits hold the timezone index or the offset of the leaf or node.
+- **QuadTree Nodes**: One byte of 2-bit tags for the four children, followed by bit-packed references to the non-empty ones: a timezone index for a single-timezone child, or a 24-bit offset for a leaf or node. The builder merges a subtree into one leaf when that is smaller and still cheap to decode. Identical nodes and leaves are stored once.
+- **Leaves**: Up to 8 timezones and the boundary chains that cross the cell, all bit-packed. Each chain is a polyline in coordinates relative to the cell's corner, stored once with bitmasks of the timezones it bounds, so an edge between two timezones is not stored twice. Edges along the cell's border are dropped. Points are stored as zigzag-encoded second differences, written as subexponential codes with a per-chain parameter.
 
 ### Builder & Runtime
 
-- **Builder (Python)**: Normalizes `timezone-boundary-builder` GeoJSON files to a 1,000,000 scale grid and constructs the spatial index.
-- **Runtime (TypeScript)**: Performs an initial O(1) lookup using a coarse grid. For points near boundaries, it falls back to precise point-in-polygon ray-casting. Oceans default to `Etc/GMT` offsets based on 15-degree longitude bands.
+- **Builder (Python)**: Normalizes `timezone-boundary-builder` GeoJSON files to a 1,000,000 scale grid and builds a quadtree up to 4 levels deep (1/16-degree cells) under each grid cell.
+- **Runtime (TypeScript)**: Performs an initial O(1) lookup using the grid. For points near boundaries, it walks the quadtree to a leaf and casts a ray against the leaf's chains as it decodes them, with no allocations. Oceans default to `Etc/GMT` offsets based on 15-degree longitude bands.
 
 ## Development
 
