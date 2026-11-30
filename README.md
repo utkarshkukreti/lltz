@@ -6,7 +6,7 @@ This library uses GeoJSON data from [timezone-boundary-builder](https://github.c
 
 ## Features
 
-- **Fast**: Performs **29-38 million lookups per second** (~26-35ns per op) on an Apple M4 Pro CPU.
+- **Fast**: Performs **37-41 million lookups per second** (~25-28ns per op) on an Apple M4 Pro CPU.
 - **Tiny Memory Footprint**: Operates directly on raw binary data (ArrayBuffer/Uint8Array). Memory usage is limited to the LLTZ binary file size (approximately **12MiB**), with no additional object overhead.
 - **Zero Dependencies**: A lightweight, standalone TypeScript library with no external runtime dependencies.
 - **Universal**: Runs in both server (Node.js, Bun) and client (browser) environments.
@@ -23,36 +23,36 @@ $ pnpm bench lltz:all geo-tz:all
 ┌─────────┬─────────────────────────────────────────────┬───────────────────┬────────────────────┬────────────────────────┬────────────────────────┬─────────┐
 │ (index) │ Task name                                   │ Latency avg (ns)  │ Latency med (ns)   │ Throughput avg (ops/s) │ Throughput med (ops/s) │ Samples │
 ├─────────┼─────────────────────────────────────────────┼───────────────────┼────────────────────┼────────────────────────┼────────────────────────┼─────────┤
-│ 0       │ 'lltz: all: 1000x <random>'                 │ '34806 ± 0.24%'   │ '34000 ± 1583.0'   │ '29094 ± 0.10%'        │ '29412 ± 1375'         │ 28731   │
-│ 1       │ 'lltz: all: 1000x <random> in central US'   │ '26105 ± 0.16%'   │ '25625 ± 1375.0'   │ '38755 ± 0.09%'        │ '39024 ± 2072'         │ 38307   │
-│ 2       │ 'geo-tz: all: 1000x <random>'               │ '1484669 ± 5.84%' │ '1077896 ± 391876' │ '953 ± 3.71%'          │ '928 ± 350'            │ 674     │
-│ 3       │ 'geo-tz: all: 1000x <random> in central US' │ '311157 ± 0.95%'  │ '302041 ± 13583'   │ '3286 ± 0.34%'         │ '3311 ± 149'           │ 3214    │
+│ 0       │ 'lltz: all: 1000x <random>'                 │ '27623 ± 0.34%'   │ '26792 ± 1584.0'   │ '36987 ± 0.11%'        │ '37325 ± 2237'         │ 36202   │
+│ 1       │ 'lltz: all: 1000x <random> in central US'   │ '24579 ± 0.24%'   │ '24042 ± 1084.0'   │ '41327 ± 0.09%'        │ '41594 ± 1924'         │ 40686   │
+│ 2       │ 'geo-tz: all: 1000x <random>'               │ '1522455 ± 5.55%' │ '1167333 ± 469792' │ '933 ± 3.96%'          │ '857 ± 362'            │ 657     │
+│ 3       │ 'geo-tz: all: 1000x <random> in central US' │ '310498 ± 1.05%'  │ '300250 ± 14500'   │ '3306 ± 0.36%'         │ '3331 ± 161'           │ 3221    │
 └─────────┴─────────────────────────────────────────────┴───────────────────┴────────────────────┴────────────────────────┴────────────────────────┴─────────┘
 ```
 
-lltz is roughly 31x faster than geo-tz for random lookups in the entire world and 12x faster for random lookups in the central US.
+lltz is roughly 44x faster than geo-tz for random lookups in the entire world and 13x faster for random lookups in the central US.
 
 ### Memory
 
 ```
 $ pnpm bench:memory
 lltz: all
-Δ time: 43.769 ms
-Δ rss: 23.531 MiB
-Δ heapTotal: 3.500 MiB
-Δ heapUsed: 1.012 MiB
-Δ external: 9.246 MiB
-Δ arrayBuffers: 9.186 MiB
+Δ time: 35.560 ms
+Δ rss: 24.000 MiB
+Δ heapTotal: 3.750 MiB
+Δ heapUsed: 0.153 MiB
+Δ external: 9.248 MiB
+Δ arrayBuffers: 9.188 MiB
 geo-tz: all
-Δ time: 1489.973 ms
-Δ rss: 1622.641 MiB
-Δ heapTotal: 1563.594 MiB
-Δ heapUsed: 1480.542 MiB
-Δ external: -1.746 MiB
-Δ arrayBuffers: -1.806 MiB
+Δ time: 1525.954 ms
+Δ rss: 1637.422 MiB
+Δ heapTotal: 1578.094 MiB
+Δ heapUsed: 1461.617 MiB
+Δ external: -1.911 MiB
+Δ arrayBuffers: -1.971 MiB
 ```
 
-Loading the data from disk and then querying 1 million random points is 34x faster with lltz than with geo-tz and uses 69x less memory.
+Loading the data from disk and then querying 1 million random points is 43x faster with lltz than with geo-tz and uses 68x less memory.
 
 ## Usage
 
