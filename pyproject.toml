@@ -8,4 +8,4 @@ dependencies = []
 line-length = 100
 
 [dependency-groups]
-dev = ["shapely>=2.1.2", "tqdm>=4.68.4", "typer>=0.26.8"]
+dev = ["shapely>=2.2.0", "tqdm>=4.70.1", "typer>=0.29.3"]
