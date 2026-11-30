@@ -5,7 +5,7 @@ import { Bench } from 'tinybench'
 
 import * as _ from '../tests/_.ts'
 
-const libraries = ['lltz', 'geo-tz'] as const
+const libraries = ['noop', 'lltz', 'geo-tz'] as const
 
 const variants = ['all', '1970', 'now'] as const
 
@@ -17,18 +17,21 @@ let seed = 0
 
 for (const library of libraries) {
   for (const variant of variants) {
+    if (library === 'noop' && variant !== 'all') continue
     if (only.length > 0 && !only.includes(`${library}:${variant}`)) continue
 
     const get =
-      library === 'lltz'
-        ? (await import('../dist/index.js')).make(fs.readFileSync('data/timezones.lltz'), variant)
-        : variant === 'all'
-          ? (await import('geo-tz/all')).find
-          : variant === '1970'
-            ? (await import('geo-tz')).find
-            : variant === 'now'
-              ? (await import('geo-tz/now')).find
-              : null
+      library === 'noop'
+        ? (_latitude: number, _longitude: number) => {}
+        : library === 'lltz'
+          ? (await import('../dist/index.js')).make(fs.readFileSync('data/timezones.lltz'), variant)
+          : variant === 'all'
+            ? (await import('geo-tz/all')).find
+            : variant === '1970'
+              ? (await import('geo-tz')).find
+              : variant === 'now'
+                ? (await import('geo-tz/now')).find
+                : null
 
     assert(get !== null)
 
