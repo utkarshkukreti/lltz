@@ -168,24 +168,43 @@ def map_timezones(
     features = json.loads(geojson_path.read_text())["features"]
     variant_geometries = [shapely.geometry.shape(feature["geometry"]) for feature in features]
     variant_areas = shapely.area(variant_geometries)
+    variant_tree = shapely.STRtree(variant_geometries)
+    variant_indexes = {
+        feature["properties"]["tzid"]: index for index, feature in enumerate(features)
+    }
+    exact = {
+        index: variant_index
+        for index, (timezone, geometry) in enumerate(zip(timezones, geometries))
+        if (variant_index := variant_indexes.get(timezone)) is not None
+        and shapely.equals_exact(geometry, variant_geometries[variant_index], 0)
+    }
+    pending = [index for index in range(len(geometries)) if index not in exact]
+    covered: dict[int, list[int]] = collections.defaultdict(list)
+    if pending:
+        for query_index, match_index in zip(
+            *variant_tree.query(
+                [geometries[index] for index in pending], predicate="covered_by"
+            ).tolist()
+        ):
+            covered[pending[query_index]].append(match_index)
     mapping = []
-    bar = tqdm.tqdm(geometries, desc=geojson_path.name, leave=False, smoothing=0)
-    for geometry in bar:
-        geometry_area = geometry.area
-        best_iou, best_index = 0.0, 0
-        # IoU <= min(area) / max(area), so stop once no remaining variant can beat the best.
-        bounds = [min(geometry_area, area) / max(geometry_area, area) for area in variant_areas]
-        for bound, index in sorted(zip(bounds, range(len(bounds))), reverse=True):
-            if bound <= best_iou:
-                break
-            if shapely.equals_exact(geometry, variant_geometries[index], 0):
-                area = geometry_area
-            else:
-                area = geometry.intersection(variant_geometries[index]).area
-            iou = area / (geometry_area + variant_areas[index] - area)
-            if iou > best_iou:
-                best_iou, best_index = iou, index
-        assert best_iou > 0
+    bar = tqdm.tqdm(list(enumerate(geometries)), desc=geojson_path.name, leave=False, smoothing=0)
+    for index, geometry in bar:
+        if index in exact:
+            best_index = exact[index]
+        elif candidates := covered[index]:
+            best_index = min(candidates, key=variant_areas.__getitem__)
+        else:
+            geometry_area = geometry.area
+            best_iou, best_index = max(
+                (
+                    (area := geometry.intersection(variant_geometries[candidate]).area)
+                    / (geometry_area + variant_areas[candidate] - area),
+                    candidate,
+                )
+                for candidate in map(int, variant_tree.query(geometry, predicate="intersects"))
+            )
+            assert best_iou > 0
         mapping.append(timezones.index(features[best_index]["properties"]["tzid"]))
     tqdm.tqdm.write(str(bar))
     return mapping
@@ -229,12 +248,9 @@ def main(lltz_path: Path, geojson_directory_path: Path, *, quadtree_max_depth: i
             case _:
                 return node
 
-    with (
-        concurrent.futures.ThreadPoolExecutor() as thread_executor,
-        concurrent.futures.ProcessPoolExecutor() as process_executor,
-    ):
+    with concurrent.futures.ProcessPoolExecutor() as process_executor:
         mapping_futures = [
-            thread_executor.submit(map_timezones, timezones, geometries, path)
+            process_executor.submit(map_timezones, timezones, geometries, path)
             for path in geojson_paths[1:]
         ]
         geometries = list(
