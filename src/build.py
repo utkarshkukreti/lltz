@@ -107,11 +107,12 @@ def process_longitude(
                 for (dx0, dy0), (dx1, dy1) in itertools.pairwise(deltas)
                 for residual in (dx1 - dx0, dy1 - dy0)
             ]
+            counts = collections.Counter(map(int.bit_length, encoded)).items()
             order = min(
                 range(16),
                 key=lambda order: sum(
-                    1 + order if value < (1 << order) else 2 * value.bit_length() - order
-                    for value in encoded
+                    count * (1 + order if length <= order else 2 * length - order)
+                    for length, count in counts
                 ),
             )
             if inside_mask != on_mask:
