@@ -191,9 +191,11 @@ def map_timezones(
     return mapping
 
 
-def main(lltz_path: Path, geojson_paths: list[Path], *, quadtree_max_depth: int = 4):
-    if len(geojson_paths) != 3:
-        raise typer.BadParameter("expected 3 geojson files: all, 1970 and now")
+def main(lltz_path: Path, geojson_directory_path: Path, *, quadtree_max_depth: int = 4):
+    geojson_paths = [
+        geojson_directory_path / f"{name}.geojson"
+        for name in ("timezones", "timezones-1970", "timezones-now")
+    ]
     features = sorted(
         json.loads(geojson_paths[0].read_text())["features"],
         key=lambda feature: feature["properties"]["tzid"],

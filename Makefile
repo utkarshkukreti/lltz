@@ -6,7 +6,7 @@ VERSION := 2026f
 all: data/timezones.lltz
 
 data/timezones.lltz: src/build.py uv.lock $(NAMES:%=data/$(VERSION)/%.geojson)
-	uv run src/build.py $@ $(filter %.geojson,$^)
+	uv run src/build.py $@ data/$(VERSION)
 
 data/$(VERSION)/%.geojson:
 	mkdir -p $(@D)
