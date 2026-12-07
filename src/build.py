@@ -47,13 +47,17 @@ def process_longitude(
     shapely.prepare(geometries)
     str_tree = shapely.STRtree(geometries)
 
-    def make_leaf(match_indexes: list[int], x_min: int, y_min: int, width: int) -> bytes | None:
-        assert len(match_indexes) <= 8
-        box = shapely.box(x_min, y_min, x_min + width, y_min + width)
+    def make_leaf(
+        clipped: list[tuple[int, shapely.geometry.base.BaseGeometry]],
+        x_min: int,
+        y_min: int,
+        width: int,
+    ) -> bytes | None:
+        assert len(clipped) <= 8
         rings = [
             (zone, [(x - x_min, y - y_min) for x, y in ring])
-            for zone, index in enumerate(match_indexes)
-            for ring in to_rings(geometries[index].intersection(box))
+            for zone, (_, geometry) in enumerate(clipped)
+            for ring in to_rings(geometry)
         ]
         masks = collections.defaultdict(lambda: (0, 0))
         for zone, ring in rings:
@@ -89,11 +93,11 @@ def process_longitude(
                 chains[start] = (mask, points + chains[start][1][1:])
         if len(chains) >= 256 or any(len(points) > 4096 for _, points in chains):
             return None
-        count = len(match_indexes)
+        count = len(clipped)
         coordinate_bits = width.bit_length()
         fields = [bits(count - 1, 3), bits(right_bottom_mask, count)]
         fields.append("0" if len(chains) == 1 else "1" + bits(len(chains), 8))
-        fields += [bits(indexes[index], timezone_bits) for index in match_indexes]
+        fields += [bits(indexes[index], timezone_bits) for index, _ in clipped]
         for (inside_mask, on_mask), points in chains:
             deltas = [(0, 0)] + [
                 (x1 - x0, y1 - y0) for (x0, y0), (x1, y1) in itertools.pairwise(points)
@@ -130,21 +134,37 @@ def process_longitude(
             fields += [subexponential(value, order) for value in encoded]
         return pack(fields)
 
-    def encode(x_min: int, y_min: int, width: int, depth: int) -> tuple[Node, int, float]:
+    def encode(
+        x_min: int,
+        y_min: int,
+        width: int,
+        depth: int,
+        candidates: list[tuple[int, shapely.geometry.base.BaseGeometry]] | None = None,
+    ) -> tuple[Node, int, float]:
         box = shapely.box(x_min, y_min, x_min + width, y_min + width)
-        match_indexes = sorted(map(int, str_tree.query(box, predicate="intersects")))
-        if not match_indexes:
+        matches = (
+            [
+                (index, geometries[index])
+                for index in sorted(map(int, str_tree.query(box, predicate="intersects")))
+            ]
+            if candidates is None
+            else [(index, geometry) for index, geometry in candidates if geometry.intersects(box)]
+        )
+        if not matches:
             return 0 << 30, 0, 0.0
-        elif len(match_indexes) == 1 and geometries[match_indexes[0]].contains(box):
-            return (1 << 30) | indexes[match_indexes[0]], 0, 0.0
+        elif len(matches) == 1 and matches[0][1].contains(box):
+            return (1 << 30) | indexes[matches[0][0]], 0, 0.0
+        clipped = [(index, geometry.intersection(box)) for index, geometry in matches]
         area = 0.25**depth
-        leaf = make_leaf(match_indexes, x_min, y_min, width) if len(match_indexes) <= 8 else None
+        leaf = make_leaf(clipped, x_min, y_min, width) if len(clipped) <= 8 else None
         if depth >= quadtree_max_depth:
             assert leaf is not None
             return leaf, len(leaf), area * len(leaf)
         half = width // 2
         children = [
-            encode(x_min + dx, y_min + dy, half, depth + 1) for dy in (0, half) for dx in (0, half)
+            encode(x_min + dx, y_min + dy, half, depth + 1, clipped)
+            for dy in (0, half)
+            for dx in (0, half)
         ]
         nodes, sizes, costs = zip(*children)
         header_bits = sum(
